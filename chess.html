@@ -1703,37 +1703,72 @@ var XQ = {};
 		});
 	}
 
-	/* 对弈中的悔棋：退回到你走棋之前的局面 */
 	/*
-	 * 对弈悔棋：撤掉引擎的那一手，退回到轮到我方走棋的局面。
-	 * history[i].turn 是走完第 i 手后的行棋方，
-	 * 故"轮到引擎走"对应 turn === engineSide 的节点。
+	 * 对弈悔棋：退回到"我方上一次行棋之前"的局面。
+	 *
+	 * history[k] 记录的是"走完第 k 手之后"的状态：
+	 *   history[k].board = 第 k 手走完后的棋盘
+	 *   history[k].turn  = 第 k 手走完后的行棋方（也就是第 k+1 手的走子方）
+	 *
+	 * 落点取"最近一个 history[i].turn === mySide 的节点"（i < viewPos）：
+	 * 该节点是"轮到我走、且我这一手还没落子"的局面。
+	 * 由此撤掉的正好是"引擎的应手 + 我紧邻其前的那一手"，
+	 * 于是引擎吃掉的子被完整还原，且落点天然轮到我方——
+	 * 引擎不会立刻重走一遍、再把刚吃掉的子吃掉。
+	 *
+	 * 特殊情况：引擎是开局先行方、我方尚未落子时（history 里没有 mySide 节点），
+	 * 退回到起始局面并把行棋权交给我方，让我能从头另走。
 	 */
 	function playUndo() {
-		if (!PLAY.active || PLAY.over) { toast('对局未在进行中', true); return; }
+		if (!PLAY.active) { toast('对局未在进行中', true); return; }
 		if (PLAY.thinking) { toast('引擎正在思考，请稍候', true); return; }
-		/* 往前找最近的"轮到引擎"的节点，即引擎尚未落子的位置 */
-		var target = -1, i;
-		for (i = APP.viewPos; i > 0; i--) {
-			if (APP.history[i].turn === PLAY.engineSide) { target = i; break; }
+		if (APP.viewPos <= 0) { toast('没有可悔的棋', true); return; }
+
+		/*
+		 * 落点：撤掉引擎那一手，停在我方刚走完、引擎尚未应手的位置。
+		 *
+		 * history[k] = 走完第 k 手后的状态，
+		 *   故第 k 手的走子方 = history[k-1].turn（k >= 1）。
+		 * 要落在我方走的那一手之后，就得找 history[L-1].turn === mySide 的 L；
+		 * 由于 history[k].turn 本身就是"第 k+1 手的走子方"，
+		 * 等价于"最大的 k 使 history[k].turn === mySide"，落点 L = k+1。
+		 *
+		 * 这样撤掉的正好是引擎的应手（可能含吃子），我方那一手保留，
+		 * 被吃的子得以还原；落点轮到我方，引擎不会立刻重走又吃掉它。
+		 */
+		var target = 0, i;
+		for (i = APP.viewPos - 1; i >= 0; i--) {
+			if (APP.history[i].turn === PLAY.mySide) { target = i + 1; break; }
 		}
-		if (target < 0) { toast('没有可悔的棋', true); return; }
+
 		/* 统计本次撤掉了多少手引擎棋（须在改动 viewPos 之前统计） */
 		var engUndone = 0, j;
 		for (j = target + 1; j <= APP.viewPos && j < APP.history.length; j++) {
-			if (APP.history[j] && APP.history[j].notation) {
-				var mover = otherSide(APP.history[j].turn);
-				if (mover === PLAY.engineSide) engUndone++;
-			}
+			/* 第 j 手的走子方是 history[j-1].turn */
+			if (APP.history[j - 1] && APP.history[j - 1].turn === PLAY.engineSide) engUndone++;
 		}
+
 		APP.viewPos = target;
 		restoreView();
+		/*
+		 * 落点处 history[target].turn 是"下一手的走子方"（原本是引擎）。
+		 * 悔棋后应由我方接手，故改写为 mySide —— 这样引擎不会自动重走，
+		 * 用户可以重新走一手。被撤掉的着法会随下方 slice 一并移除。
+		 */
+		if (APP.turn !== PLAY.mySide) {
+			APP.turn = PLAY.mySide;
+			APP.history[target].turn = PLAY.mySide;
+		}
 		PLAY.moveCount = Math.max(0, PLAY.moveCount - engUndone);
 		PLAY.over = false;
+		/* 局面已变，旧的评估分不再对应当前盘面，清零待引擎下次落子时更新 */
+		PLAY.score = 0;
+		PLAY.depth = 0;
+		PLAY.nodes = 0;
+		/* 被撤的着法从棋谱中移除，避免残留误导 */
+		APP.history = APP.history.slice(0, APP.viewPos + 1);
 		playUpdateInfo();
 		renderAll();
-		/* 若悔棋后仍轮到引擎走（例如我执黑），让引擎重新落子 */
-		if (APP.turn === PLAY.engineSide) scheduleEngineMove();
 	}
 
 	/* ---------- 渲染总入口 ---------- */
