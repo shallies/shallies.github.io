@@ -191,6 +191,47 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 }
 .quickbar { display: none; }
 
+/* ===== 对局终局覆盖层 ===== */
+.endmask {
+	position: fixed; inset: 0; z-index: 90;
+	display: flex; align-items: center; justify-content: center;
+	background: rgba(12,8,4,.62);
+	backdrop-filter: blur(3px);
+	animation: endfade .18s ease-out;
+	/* 遮罩只做视觉压暗，不拦截指针事件 ——
+	   终局后用户仍需能切换模式、翻棋谱、查看棋盘 */
+	pointer-events: none;
+}
+.endmask[hidden] { display: none; }
+@keyframes endfade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes endpop {
+	from { opacity: 0; transform: translateY(14px) scale(.94); }
+	to { opacity: 1; transform: none; }
+}
+.endbox {
+	min-width: 300px; max-width: 400px; padding: 26px 30px 22px;
+	border-radius: 16px; text-align: center;
+	background: linear-gradient(180deg, #3a2a17, #241809);
+	border: 1px solid rgba(214,168,102,.45);
+	box-shadow: 0 18px 48px rgba(0,0,0,.55);
+	animation: endpop .22s cubic-bezier(.2,.9,.3,1.1);
+	pointer-events: auto;   /* 弹窗本体吸收点击 */
+}
+.endicon { font-size: 46px; line-height: 1.1; }
+.endtitle {
+	margin: 8px 0 6px; font-size: 30px; font-weight: 700; letter-spacing: 3px;
+	color: #f3e2c4;
+}
+.endtitle.k-win { color: #ffd76a; text-shadow: 0 0 18px rgba(255,190,60,.5); }
+.endtitle.k-lose { color: #ff9d8a; text-shadow: 0 0 18px rgba(255,90,60,.35); }
+.endtitle.k-draw { color: #cfd8e6; }
+.endreason {
+	font-size: 13px; line-height: 1.7; color: #cdb389;
+	padding: 0 4px 16px;
+}
+.endacts { display: flex; gap: 10px; justify-content: center; }
+.endacts .btn { padding: 9px 18px; }
+
 /* ===== 移动端 ===== */
 @media (max-width: 900px) {
 	.wrap { padding: 8px 8px 96px; }
@@ -699,6 +740,192 @@ var XQ = {};
 		return { level: level, messages: msgs };
 	};
 
+	/* ===== 模块 1.5：长将/长捉判定 PERP =====
+	 *
+	 * 中国象棋亚洲规则中，长将（连续将军且对方只能应将）与
+	 * 长捉（连续追捉同一枚子且对方无法摆脱）均属禁止着法，
+	 * 构成重复局面时由发起重复的一方判负。
+	 *
+	 * 判定思路：
+	 *   1) 对每个历史局面取签名（棋盘 + 行棋方），行棋方必须计入，
+	 *      否则同一棋盘但轮次不同的局面会被误判为重复；
+	 *   2) 同一签名出现 3 次即确认循环成立；
+	 *   3) 判定循环性质与发起方：
+	 *        - 循环中发起方每一步都是将军 → 长将
+	 *        - 循环中发起方每一步都攻击对方同一枚子 → 长捉
+	 *      无法归入上述两类时（如双方互相牵制、正常重复）不判负。
+	 */
+	var PERP = {};
+
+	/* 局面签名：棋盘 90 格 + 行棋方 */
+	PERP.signature = function (board, turn) {
+		var s = '', i;
+		for (i = 0; i < SIZE; i++) s += (board[i] || '.');
+		return s + (turn === 'r' ? 'R' : 'B');
+	};
+
+	/* 该步是否构成将军（走完后对方被攻击） */
+	PERP.isCheckMove = function (board, turn, from, to) {
+		var moved = board[from];
+		if (!moved) return false;
+		var cap = CORE.makeMove(board, from, to);
+		var chk = CORE.isInCheck(board, otherSide(turn));
+		CORE.undoMove(board, from, to, cap);
+		return chk;
+	};
+
+	/*
+	 * 分析对局历史，检测长将/长捉。
+	 * hist: [{board, turn, from, to}]，第 0 项为初始局面。
+	 * 返回 null（无违规）或 { type:'check'|'chase', side, detail }。
+	 */
+	PERP.detect = function (hist) {
+		var n = hist.length;
+		if (n < 5) return null;
+
+		/* 收集每个局面的签名及其出现位置 */
+		var sigs = [], i, j;
+		for (i = 0; i < n; i++) sigs.push(PERP.signature(hist[i].board, hist[i].turn));
+
+	/*
+		 * 同一签名出现 2 次即构成一个完整循环：
+		 * 从第 1 次出现到第 2 次出现之间的着法可以无限重复，
+		 * 这正是长将/长捉的形态。
+		 *
+		 * 循环区间取"第 1 次出现 → 最后一次出现"，覆盖整个重复过程，
+		 * 这样追捉链的长度才反映真实的连续施压次数。
+		 */
+		for (i = 0; i < n; i++) {
+			var first = -1, last = -1;
+			for (j = i; j < n; j++) {
+				if (sigs[j] !== sigs[i]) continue;
+				if (first < 0) first = j; else last = j;
+			}
+			if (first < 0 || last < 0) continue;
+			var res = PERP.analyzeCycle(hist, first, last);
+			if (res) return res;
+		}
+		return null;
+	};
+
+	/*
+	 * 分析一个循环区间 [start, end]。
+	 * 循环内的着法为 hist[start+1 .. end]，其中偶数步与奇数步分属双方。
+	 * 需判定：是谁在重复？重复的性质是长将还是长捉？
+	 */
+	PERP.analyzeCycle = function (hist, start, end) {
+		var len = end - start;
+		if (len < 2) return null;
+
+		/*
+		 * 循环区间 [start, end] 内的着法 hist[start+1 .. end]。
+		 * 双方轮流走，循环长度必为偶数，双方各走 len/2 步。
+		 *
+		 * 判定"重复发起方"看该方每一步施加的是不是同一种威胁：
+		 *   长将 —— 该方每一步都是将军；
+		 *   长捉 —— 该方每一步都在追捉对方的同一枚子。
+		 *
+		 * 长捉的关键：被追的子会移动（否则就是困毙），
+		 * 所以必须跟踪"同一枚棋子"而非固定格子。
+		 * 这里用 idAt 数组为对方的子分配身份，循环中随走子更新其位置。
+		 */
+		var stats = { r: { checks: 0, steps: 0 }, b: { checks: 0, steps: 0 } };
+		var i, turn, mv, ch, id, slot;
+
+		/* 为循环起点局面上的每枚子分配身份 id（0 表示无子） */
+		var idAt = new Int16Array(SIZE);
+		var nextId = 1;
+		for (i = 0; i < SIZE; i++) {
+			if (!hist[start].board[i]) continue;
+			idAt[i] = nextId++;
+		}
+
+		/* 每方各自的追捉链：记录被追子���身份 id 与连续次数 */
+		var chase = { r: { id: -1, count: 0 }, b: { id: -1, count: 0 } };
+		/* 各身份当前所在的格子（用于把攻击目标换算成 id） */
+		var posOf = {};
+		for (i = 0; i < SIZE; i++) if (idAt[i]) posOf[idAt[i]] = i;
+
+		for (i = start + 1; i <= end; i++) {
+			turn = hist[i - 1].turn;      /* 这一手的走子方 */
+			mv = hist[i];
+			if (!mv.from && mv.from !== 0) continue;
+			var st = stats[turn];
+			var cs = chase[turn];
+			st.steps++;
+
+			/* 判定将军须用走之前的盘面（mv.board 是走完后的） */
+			if (PERP.isCheckMove(hist[i - 1].board, turn, mv.from, mv.to)) {
+				st.checks++;
+			}
+
+			/*
+			 * 长捉：找出这一步攻击到的对方棋子（走完之后的盘面上判定）。
+			 * 只统计攻击方的着法；守方那手是被动应对，不构成"追"。
+			 */
+			var board = hist[i - 1].board;
+			var cap = CORE.makeMove(board, mv.from, mv.to);
+			var tgtId = -1, k, pch, pid;
+			for (k = 0; k < SIZE; k++) {
+				pch = board[k];
+				if (!pch || colorOf(pch) === turn) continue;
+				if (!isSquareAttacked(board, k, turn)) continue;
+				/* 换算成身份 id */
+				pid = idAt[k];
+				if (!pid) {           /* 这枚子是刚被吃掉的？不可能，攻击方吃的是对方子 */ continue; }
+				tgtId = pid;
+				break;
+			}
+			CORE.undoMove(board, mv.from, mv.to, cap);
+
+			if (tgtId >= 0) {
+				if (cs.id < 0 || cs.id === tgtId) {
+					cs.id = tgtId;
+					cs.count++;
+				} else {
+					/* 换了被追的子 —— 重新起链 */
+					cs.id = tgtId;
+					cs.count = 1;
+				}
+			} else {
+				/* 这一手没攻击到对方的子 */
+				cs.id = -1;
+				cs.count = 0;
+			}
+
+			/* 更新身份位置：这一步若移动了某枚子，它的新位置要同步 */
+			if (mv.from !== mv.to) {
+				id = idAt[mv.from];
+				idAt[mv.from] = 0;
+				idAt[mv.to] = id;
+				if (id) posOf[id] = mv.to;
+			}
+		}
+
+		/*
+		 * 长将：循环内某方每一步都是将军。
+		 * "每步都是将军"已能区分发起方——被将方是应将方，其着法不是将军。
+		 */
+		if (stats.r.steps >= 2 && stats.r.checks === stats.r.steps) {
+			return { type: 'check', side: 'r', steps: stats.r.steps };
+		}
+		if (stats.b.steps >= 2 && stats.b.checks === stats.b.steps) {
+			return { type: 'check', side: 'b', steps: stats.b.steps };
+		}
+
+		/*
+		 * 长捉：循环内某方连续 3 步以上追捉对方的同一枚子。
+		 * 追捉方是攻方，被追方每步只能被动应对 —— 构成重复局面。
+		 */
+		if (chase.r.count >= 3) {
+			return { type: 'chase', side: 'r', steps: chase.r.count };
+		}
+		if (chase.b.count >= 3) {
+			return { type: 'chase', side: 'b', steps: chase.b.count };
+		}
+		return null;
+	};
+
 	/* ===== 模块 2：FEN 读写 ===== */
 	var FEN = {};
 
@@ -1163,10 +1390,10 @@ var XQ = {};
 		return ENGINE.fallback;
 	};
 
-	ENGINE.runLocal = function (fen, depth, ms, randomness) {
+	ENGINE.runLocal = function (fen, depth, ms, randomness, repHashes) {
 		var api = ENGINE.loadLocal();
 		if (!api) return { move: null, score: 0, depth: 0, nodes: 0, error: '引擎不可用' };
-		return api.bestMove(fen, depth, ms, { randomness: randomness || 0 });
+		return api.bestMove(fen, depth, ms, { randomness: randomness || 0, repHashes: repHashes || null });
 	};
 
 	ENGINE.onMessage = function (data) {
@@ -1192,11 +1419,20 @@ var XQ = {};
 	 * 请求引擎计算最佳着法。
 	 * 返回 Promise，resolve 为 {move:{from,to}(主程序坐标), score, depth, nodes}
 	 */
-	ENGINE.think = function (fen, depth, ms, randomness) {
+	/*
+	 * 请求引擎计算最佳着法。
+	 * 返回 Promise，resolve 为 {move:{from,to}(主程序坐标), score, depth, nodes}
+	 * repFens: 历史局面的 FEN 列表，用于禁止引擎主动走长将/长捉
+	 */
+	ENGINE.think = function (fen, depth, ms, randomness, repFens) {
 		return new Promise(function (resolve) {
+			var repHashes = null;
+			if (repFens && repFens.length) {
+				try { repHashes = ENGINE.loadLocal().hashes(repFens); } catch (e) { repHashes = null; }
+			}
 			if (!ENGINE.worker) {
 				/* 无 Worker：主线程同步算（会短暂阻塞，但功能可用） */
-				resolve(ENGINE.runLocal(fen, depth, ms, randomness));
+				resolve(ENGINE.runLocal(fen, depth, ms, randomness, repHashes));
 				return;
 			}
 			ENGINE.busy = true;
@@ -1207,7 +1443,8 @@ var XQ = {};
 			};
 			ENGINE.worker.postMessage({
 				type: 'think', seq: ENGINE.seq, fen: fen, depth: depth, ms: ms,
-				randomness: randomness || 0
+				randomness: randomness || 0,
+				repHashes: repHashes
 			});
 		});
 	};
@@ -1334,6 +1571,15 @@ var XQ = {};
 		APP.targets = [];
 		APP.dirty = true;
 		renderAll();
+		/*
+		 * 对弈中：走子后判定终局。
+		 * checkGameOver 内部会依次检查长将/长捉与"无子可走"，
+		 * 由它统一决定是否弹终局覆盖层，故此处不再重复判定。
+		 */
+		if (APP.mode === 'play' && PLAY.active && !PLAY.over) {
+			checkGameOver();
+			if (PLAY.over) { playUpdateInfo(); renderAll(); return true; }
+		}
 		/* 对弈中：用户走子后由引擎应对 */
 		if (APP.mode === 'play' && PLAY.active && !PLAY.over && APP.turn === PLAY.engineSide) {
 			setTimeout(engineMove, 250);
@@ -1471,6 +1717,30 @@ var XQ = {};
 		3: { depth: 7, ms: 5000, rand: 0 }
 	};
 
+	/* 显示终局覆盖层：醒目提示胜/败/和 */
+	function showEndOverlay() {
+		var mask = document.getElementById('endMask');
+		if (!mask) return;
+		var kind = PLAY.endKind || 'draw';
+		var titleEl = document.getElementById('endTitle');
+		var iconEl = document.getElementById('endIcon');
+		var reasonEl = document.getElementById('endReason');
+		if (titleEl) {
+			titleEl.textContent = PLAY.endTitle || '对局结束';
+			titleEl.className = 'endtitle k-' + kind;
+		}
+		if (iconEl) {
+			iconEl.textContent = kind === 'win' ? '🏆' : (kind === 'lose' ? '💀' : '🤝');
+		}
+		if (reasonEl) reasonEl.textContent = PLAY.result || '';
+		mask.hidden = false;
+	}
+
+	/* 关闭终局覆盖层（仅隐藏，不改变对局状态） */
+	function hideEndOverlay() {
+		var mask = document.getElementById('endMask');
+		if (mask) mask.hidden = true;
+	}
 	function playUpdateInfo() {
 		var box = document.getElementById('playInfo');
 		if (!box) return;
@@ -1500,7 +1770,33 @@ var XQ = {};
 	}
 
 	/* 对局结束判定：轮到的一方无着可走即为终局 */
+	/*
+	 * 对局结束判定。
+	 * 三类终局:
+	 *   将死 —— 轮到的一方被将军且无着可走，该方负
+	 *   困毙 —— 轮到的一方未被将军但无着可走，和棋
+	 *   长将/长捉 —— 构成重复局面且属禁止着法，发起方负
+	 * 结果统一走醒目的覆盖层提示。
+	 */
 	function checkGameOver() {
+		if (PLAY.over) return;
+
+		/* 先查长将/长捉（与"无子可走"无关，是独立的禁手判负） */
+		var perp = PERP.detect(APP.history);
+		if (perp) {
+			var pn = perp.side === 'r' ? '红方' : '黑方';
+			var reason = perp.type === 'check'
+				? '长将（连续将军构成重复局面）'
+				: '长捉（连续追捉同一子构成重复局面）';
+			PLAY.over = true;
+			PLAY.result = pn + reason + '，' +
+				(perp.side === PLAY.mySide ? '你输了。' : '你赢了！');
+			PLAY.endKind = perp.side === PLAY.mySide ? 'lose' : 'win';
+			PLAY.endTitle = perp.side === PLAY.mySide ? '你输了' : '你赢了';
+			showEndOverlay();
+			return;
+		}
+
 		var legal = CORE.generateMoves(APP.board, APP.turn);
 		if (legal.length > 0) return;
 		PLAY.over = true;
@@ -1508,9 +1804,14 @@ var XQ = {};
 		if (inChk) {
 			PLAY.result = (APP.turn === 'r' ? '红方' : '黑方') + '被将死，' +
 				(APP.turn === PLAY.mySide ? '你输了。' : '你赢了！');
+			PLAY.endKind = APP.turn === PLAY.mySide ? 'lose' : 'win';
+			PLAY.endTitle = APP.turn === PLAY.mySide ? '你输了' : '你赢了';
 		} else {
 			PLAY.result = (APP.turn === 'r' ? '红方' : '黑方') + '无子可动（困毙），和棋。';
+			PLAY.endKind = 'draw';
+			PLAY.endTitle = '和棋';
 		}
+		showEndOverlay();
 	}
 
 	/* 开始对局 */
@@ -1530,10 +1831,13 @@ var XQ = {};
 		PLAY.job = null;
 		PLAY.pendingMove = false;
 		PLAY.result = '';
+		PLAY.endKind = '';
+		PLAY.endTitle = '';
 		PLAY.score = 0;
 		PLAY.depth = 0;
 		PLAY.nodes = 0;
 		PLAY.moveCount = 0;
+		hideEndOverlay();
 
 		if (type === 'opening') {
 			/* 开局对弈：从标准初始局面开始 */
@@ -1582,13 +1886,21 @@ var XQ = {};
 		}
 		var fen = currentFen();
 		var startFen = fen;
+		/*
+		 * 收集历史局面的 FEN 传给引擎，供其禁止长将/长捉：
+		 * 引擎若走出会回到历史局面的着法，即形成重复，属禁止着法。
+		 */
+		var repFens = [];
+		for (var hi = 0; hi < APP.history.length; hi++) {
+			repFens.push(FEN.toFen({ board: APP.history[hi].board, turn: APP.history[hi].turn }));
+		}
 		PLAY.thinking = true;
 		PLAY.job = job;
 		playUpdateInfo();
 		var boardEl = document.getElementById('board');
 		if (boardEl) boardEl.classList.add('thinking');
 
-		ENGINE.think(fen, cfg.depth, cfg.ms, job === 'move' ? cfg.rand : 0).then(function (res) {
+		ENGINE.think(fen, cfg.depth, cfg.ms, job === 'move' ? cfg.rand : 0, repFens).then(function (res) {
 			PLAY.thinking = false;
 			PLAY.job = null;
 			if (boardEl) boardEl.classList.remove('thinking');
@@ -1640,17 +1952,10 @@ var XQ = {};
 		engineJob('move', cfg, function (res) {
 			if (!res || !res.move) {
 				/*
-				 * 引擎无着可走：需区分被将死与困毙。
-				 * 引擎返回 null 时轮次属于引擎方，故按引擎方判定。
+				 * 引擎无着可走：统一交给 checkGameOver 判定
+				 * （区分被将死与困毙，并弹出终局覆盖层）。
 				 */
-				PLAY.over = true;
-				var engChk = CORE.isInCheck(APP.board, PLAY.engineSide);
-				if (engChk) {
-					PLAY.result = (PLAY.engineSide === 'r' ? '红方' : '黑方') + '被将死，' +
-						(PLAY.engineSide === PLAY.mySide ? '你输了。' : '你赢了！');
-				} else {
-					PLAY.result = (PLAY.engineSide === 'r' ? '红方' : '黑方') + '无子可动（困毙），和棋。';
-				}
+				checkGameOver();
 				playUpdateInfo();
 				renderAll();
 				return;
@@ -2236,6 +2541,8 @@ var XQ = {};
 		if (mode !== 'play' && APP.mode === 'play' && PLAY.active) {
 			stopPlay();
 		}
+		/* 切走模式后终局弹窗不再适用 */
+		if (mode !== 'play') hideEndOverlay();
 		APP.mode = mode;
 		var seg = document.getElementById('segMode');
 		if (seg) {
@@ -2531,8 +2838,28 @@ var XQ = {};
 		document.getElementById('btnPlayStart').onclick = startPlay;
 		document.getElementById('btnPlayStop').onclick = function () {
 			stopPlay();
+			hideEndOverlay();
 			toast('对局已结束');
 		};
+		/* 终局覆盖层操作 */
+		document.getElementById('btnEndAgain').onclick = function () {
+			hideEndOverlay();
+			/* 残局模式重开的是当前盘面；若该盘面本身已终局，重开后仍会很快结束，
+			   提前告知用户，免得以为按钮没生效 */
+			var terminal = PLAY.type === 'endgame' &&
+				CORE.generateMoves(APP.board, APP.turn).length === 0;
+			startPlay();
+			if (terminal) toast('当前盘面已无子可动，重开后将直接判定结果', true);
+		};
+		document.getElementById('btnEndView').onclick = hideEndOverlay;
+		/* 点击遮罩空白处关闭 —— 终局后仍可自由切换模式、查看棋盘 */
+		document.getElementById('endMask').addEventListener('click', function (e) {
+			if (e.target === this) hideEndOverlay();
+		});
+		/* ESC 关闭终局覆盖层 */
+		document.addEventListener('keydown', function (e) {
+			if (e.key === 'Escape') hideEndOverlay();
+		});
 		document.getElementById('btnPlayHint').onclick = playHint;
 		document.getElementById('btnPlayUndo').onclick = playUndo;
 
@@ -2824,6 +3151,10 @@ var XQ = {};
 	XQ.ENGINE = ENGINE; XQ.PLAY = PLAY;
 	XQ.selfTest = selfTest;
 	XQ.toFen = currentFen;
+	/* 供自动化测试与调试：走子与局面装载 */
+	XQ.loadFen = loadFen;
+	XQ.doMove = doMove;
+	XQ.checkGameOver = checkGameOver;
 
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', init);
@@ -2877,12 +3208,22 @@ var XQ = {};
 
 	function buildTables() {
 		var r, c, sq, i, dr, dc, tr, tc, leg, eye, dirs = [-1, 1, -16, 16];
+		/*
+		 * 先为邮箱内全部格子建立空表（16x16 邮箱制下第 10 行及以后也可能有子，
+		 * 虽属异常局面，但不应让引擎因访问未定义表项而崩溃）。
+		 */
+		for (sq = 0; sq < MBOX; sq++) {
+			KNIGHT_MOVES[sq] = [];
+			BISHOP_MOVES[sq] = [];
+			ROOK_RAYS[sq] = [];
+			KING_MOVES[sq] = [];
+			ADVISOR_MOVES[sq] = [];
+		}
 		for (r = 0; r < ROWS; r++) {
 			for (c = 0; c < COLS; c++) {
 				sq = mkSq(r, c);
 
 				/* 马：8 向，蹩马腿在长轴方向的正前方 */
-				KNIGHT_MOVES[sq] = [];
 				var kn = [[-2, -1], [-2, 1], [2, -1], [2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2]];
 				for (i = 0; i < 8; i++) {
 					tr = r + kn[i][0]; tc = c + kn[i][1];
@@ -2892,7 +3233,7 @@ var XQ = {};
 				}
 
 				/* 象：田字 4 向，塞象眼在中心 */
-				BISHOP_MOVES[sq] = [];
+
 				var bi = [[-2, -2], [-2, 2], [2, -2], [2, 2]];
 				for (i = 0; i < 4; i++) {
 					tr = r + bi[i][0]; tc = c + bi[i][1];
@@ -2906,7 +3247,6 @@ var XQ = {};
 				}
 
 				/* 车/炮射线 */
-				ROOK_RAYS[sq] = [];
 				for (i = 0; i < 4; i++) {
 					var ray = [];
 					dr = [0, 0, -1, 1][i]; dc = [1, -1, 0, 0][i];
@@ -2919,7 +3259,6 @@ var XQ = {};
 				}
 
 				/* 将：九宫内 4 向 */
-				KING_MOVES[sq] = [];
 				for (i = 0; i < 4; i++) {
 					dr = [0, 0, -1, 1][i]; dc = [1, -1, 0, 0][i];
 					tr = r + dr; tc = c + dc;
@@ -2928,7 +3267,7 @@ var XQ = {};
 				}
 
 				/* 士：九宫内斜行 4 向 */
-				ADVISOR_MOVES[sq] = [];
+
 				var ad = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
 				for (i = 0; i < 4; i++) {
 					tr = r + ad[i][0]; tc = c + ad[i][1];
@@ -3008,9 +3347,13 @@ var XQ = {};
 				if (ch >= '1' && ch <= '9') { c += parseInt(ch, 10); i++; continue; }
 				ci = CHAR_PIECE[ch];
 				if (ci) {
-					pos.board[mkSq(r, c)] = ci;
-					if (ci === KING) pos.king[RED] = mkSq(r, c);
-					if (ci === 8) pos.king[BLACK] = mkSq(r, c);
+					/* 行宽越界（如 "8KR" 实为 10 格）会导致棋子溢出到别行，
+					   进而触发越界访问。此处直接忽略越界字符。 */
+					if (c < COLS) {
+						pos.board[mkSq(r, c)] = ci;
+						if (ci === KING) pos.king[RED] = mkSq(r, c);
+						if (ci === 8) pos.king[BLACK] = mkSq(r, c);
+					}
 					c++;
 				}
 				i++;
@@ -3117,8 +3460,12 @@ var XQ = {};
 			} else {
 				/* 车与炮 */
 				rays = ROOK_RAYS[sq];
+				/* 防御：预计算表只覆盖棋盘内的格子（第 10 行及以后为空）。
+				   若出现异常落点，跳过该子而不崩溃。 */
+				if (!rays) continue;
 				for (i = 0; i < 4; i++) {
 					var ray = rays[i];
+					if (!ray) continue;
 					if (t === ROOK) {
 						for (j = 0; j < ray.length; j++) {
 							to = ray[j]; tgt = pos.board[to];
@@ -3276,8 +3623,10 @@ var XQ = {};
 		}
 		/* 车与炮：射线扫描 */
 		rays = ROOK_RAYS[target];
+		if (!rays) return false;      /* 防御：异常落点不在预计算表内 */
 		for (i = 0; i < 4; i++) {
 			var ray = rays[i];
+			if (!ray) continue;
 			var screen = false;
 			for (j = 0; j < ray.length; j++) {
 				to = ray[j]; tgt = pos.board[to];
@@ -3691,10 +4040,32 @@ var XQ = {};
 	 * randomness > 0 时，从与最佳着法分数接近的候选中随机挑选，
 	 * 使低难度棋局有变化（并略微削弱引擎）。
 	 */
+	/*
+	 * 长将/长捉的自我禁止。
+	 *
+	 * 长将与长捉的根源都是"重复局面"：攻击方反复施加同一种压力，
+	 * 局面回到先前状态而形成循环，规则上由发起重复的一方判负。
+	 * 因此引擎自己不该走出"走到历史出现过的局面"的着法。
+	 *
+	 * opts.repHashes: 历史局面的哈希集合（可含重复项）
+	 * 返回 true 表示该着法会形成重复，应被禁止。
+	 */
+	function wouldRepeat(pos, mv, repHashes) {
+		if (!repHashes || !repHashes.length) return false;
+		var saved = makeMove(pos, mv);
+		var h = pos.hash;
+		undoMove(pos, mv, saved);
+		for (var i = 0; i < repHashes.length; i++) {
+			if (repHashes[i] === h) return true;
+		}
+		return false;
+	}
+
 	function think(pos, maxDepth, maxMs, opts) {
 		opts = opts || {};
 		maxDepth = maxDepth || 4;
 		var randomness = opts.randomness || 0;
+		var repHashes = opts.repHashes || null;   /* 历史局面哈希，用于禁止长将长捉 */
 		nodes = 0;
 		aborted = false;
 		curAge++;
@@ -3725,6 +4096,11 @@ var XQ = {};
 					}
 				}
 				undoMove(pos, mv, saved);
+				/*
+				 * 禁止长将/长捉：走到历史出现过的局面即形成重复，
+				 * 属禁止着法，给以重罚（但不排除，避免无着可走）。
+				 */
+				if (wouldRepeat(pos, mv, repHashes)) score -= 3000;
 				scored.push({ mv: mv, score: score });
 				if (score > iterScore) { iterScore = score; iterBest = mv; }
 				if (score > alpha) alpha = score;
@@ -3770,20 +4146,29 @@ var XQ = {};
 			};
 		},
 		/* 供 Worker 使用的精简接口 */
-		think: function (fen, maxDepth, maxMs) {
-			return API.bestMove(fen, maxDepth, maxMs);
+		think: function (fen, maxDepth, maxMs, opts) {
+			return API.bestMove(fen, maxDepth, maxMs, opts);
 		},
 		/* 引擎走一步，返回新的 FEN（便于连续推演） */
-		playMove: function (fen, maxDepth, maxMs) {
+		playMove: function (fen, maxDepth, maxMs, opts) {
 			ttClear();
 			var pos = parseFen(fen);
-			var r = think(pos, maxDepth, maxMs);
+			var r = think(pos, maxDepth, maxMs, opts);
 			if (!r.move) return { fen: fen, move: null, score: r.score };
 			makeMove(pos, r.move);
 			return { fen: toFen(pos), move: { from: r.move.from, to: r.move.to }, score: r.score };
 		},
 		parseFen: parseFen,
 		toFen: toFen,
+		/* 局面哈希：供主程序收集历史局面，用于禁止长将/长捉 */
+		hashes: function (fenList) {
+			var out = [], i, p;
+			for (i = 0; i < fenList.length; i++) {
+				p = parseFen(fenList[i]);
+				out.push(p.hash);
+			}
+			return out;
+		},
 		genMoves: function (fen) {
 			var pos = parseFen(fen);
 			return legalMoves(pos);
@@ -3808,7 +4193,10 @@ var XQ = {};
 			if (d.type !== 'think') return;
 			var res;
 			try {
-				res = API.bestMove(d.fen, d.depth, d.ms, { randomness: d.randomness || 0 });
+				res = API.bestMove(d.fen, d.depth, d.ms, {
+					randomness: d.randomness || 0,
+					repHashes: d.repHashes || null
+				});
 			} catch (err) {
 				res = { move: null, score: 0, depth: 0, nodes: 0, error: String(err && err.message || err) };
 			}
@@ -3819,5 +4207,19 @@ var XQ = {};
 })(typeof self !== 'undefined' ? self : this);
 
 </script>
+
+<!-- 对局终局覆盖层：醒目提示胜/败/和 -->
+<div class="endmask" id="endMask" hidden>
+	<div class="endbox" role="dialog" aria-modal="true" aria-labelledby="endTitle">
+		<div class="endicon" id="endIcon">🏆</div>
+		<div class="endtitle" id="endTitle">对局结束</div>
+		<div class="endreason" id="endReason"></div>
+		<div class="endacts">
+			<button class="btn pri" id="btnEndAgain">再来一局</button>
+			<button class="btn" id="btnEndView">查看棋盘</button>
+		</div>
+	</div>
+</div>
+
 </body>
 </html>
