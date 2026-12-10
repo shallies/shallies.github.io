@@ -179,6 +179,9 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 .playinfo .thinking { color: #7fc4ff; }
 .playinfo .win { color: #9fd8a4; }
 .playinfo .lose { color: #ff9c8a; }
+/* 对弈设置项 */
+.sw { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #c7b393; cursor: pointer; }
+.sw input { width: 14px; height: 14px; margin: 0; accent-color: #a9793f; cursor: pointer; }
 
 /* 引擎思考时的棋盘轻微提示 */
 #board.thinking { cursor: progress; }
@@ -312,9 +315,10 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<div class="row" style="margin-top:6px">
 					<button class="btn mini" id="btnPlayHint">求提示</button>
 					<button class="btn mini" id="btnPlayUndo">悔棋</button>
+					<label class="sw"><input type="checkbox" id="playSound" checked>落子提示音</label>
 				</div>
 				<div class="playinfo" id="playInfo">未开始对局</div>
-				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分为引擎视角。</p>
+				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分为引擎视角；提示音仅在对方着子后播放。</p>
 			</div>
 
 			<div class="panel" id="panelSetup">
@@ -1523,6 +1527,61 @@ var XQ = {};
 		document.body.removeChild(ta);
 	}
 
+	/* ===== 音效 SOUND：AudioContext 合成落子提示音（无外部音频文件） ===== */
+	var SOUND = {
+		ctx: null,
+		enabled: true,
+		key: 'xq.play.sound',
+		load: function () {
+			try {
+				var v = localStorage.getItem(SOUND.key);
+				if (v !== null) SOUND.enabled = (v !== '0');
+			} catch (e) { /* 隐私模式下忽略存储失败 */ }
+		},
+		save: function () {
+			try { localStorage.setItem(SOUND.key, SOUND.enabled ? '1' : '0'); } catch (e) { /* 忽略 */ }
+		},
+		/* 取（或创建）音频上下文；浏览器自动播放策略下需在用户交互中先解锁 */
+		ensure: function () {
+			if (!SOUND.enabled) return null;
+			var AC = window.AudioContext || window.webkitAudioContext;
+			if (!AC) return null;
+			if (!SOUND.ctx) {
+				try { SOUND.ctx = new AC(); } catch (e) { return null; }
+			}
+			if (SOUND.ctx.state === 'suspended') {
+				try {
+					var p = SOUND.ctx.resume();
+					if (p && p.catch) p.catch(function () { /* 未解锁则静默 */ });
+				} catch (e) { /* 忽略 */ }
+			}
+			return SOUND.ctx;
+		},
+		/* 短促木质“嗒”声：基音 + 轻微泛音，避免尖锐刺耳 */
+		playOpponentMove: function () {
+			if (!SOUND.enabled) return;
+			var ctx = SOUND.ensure();
+			if (!ctx) return;
+			var t0 = ctx.currentTime + 0.005;
+			function hit(freq, dur, vol, type, delay) {
+				var osc = ctx.createOscillator(), gain = ctx.createGain();
+				osc.type = type;
+				osc.frequency.setValueAtTime(freq, t0 + delay);
+				gain.gain.setValueAtTime(0.0001, t0 + delay);
+				gain.gain.linearRampToValueAtTime(vol, t0 + delay + 0.004);
+				gain.gain.exponentialRampToValueAtTime(0.0001, t0 + delay + dur);
+				osc.connect(gain);
+				gain.connect(ctx.destination);
+				osc.start(t0 + delay);
+				osc.stop(t0 + delay + dur + 0.02);
+			}
+			try {
+				hit(760, 0.085, 0.16, 'triangle', 0);
+				hit(1180, 0.050, 0.07, 'sine', 0.010);
+			} catch (e) { /* 音频不可用时静默降级，不影响对弈 */ }
+		}
+	};
+
 	function currentFen() {
 		return FEN.toFen({ board: APP.board, turn: APP.turn });
 	}
@@ -1769,48 +1828,89 @@ var XQ = {};
 		box.innerHTML = html;
 	}
 
-	/* 对局结束判定：轮到的一方无着可走即为终局 */
 	/*
-	 * 对局结束判定。
-	 * 三类终局:
-	 *   将死 —— 轮到的一方被将军且无着可走，该方负
-	 *   困毙 —— 轮到的一方未被将军但无着可走，和棋
-	 *   长将/长捉 —— 构成重复局面且属禁止着法，发起方负
-	 * 结果统一走醒目的覆盖层提示。
+	 * 终局判定（象棋竞赛规则 2020 版第 4 条）：
+	 *   判负 —— 将死、困毙、单方长将/长捉（禁手）；
+	 *   和棋 —— 双方均无取胜可能、连续 60 回合无吃子。
+	 * 注意：象棋的"困毙"判负，不是国际象棋的"逼和"；
+	 *       三次重复属待判/提议情形，此处不自动判和，避免误判。
 	 */
+	/* 判终局的前提：双将俱全且未照面（摆谱允许非法局面，但不据此判结果） */
+	function canAdjudicate(board) {
+		return CORE.findKing(board, 'r') >= 0 &&
+			CORE.findKing(board, 'b') >= 0 &&
+			!CORE.kingsFacing(board);
+	}
+	/* 双方均无进攻子力（车马炮兵卒），只剩将士象：无取胜可能 */
+	function noAttackingForce(board) {
+		var i, t;
+		for (i = 0; i < SIZE; i++) {
+			if (!board[i]) continue;
+			t = typeOf(board[i]);
+			if (t === 'K' || t === 'A' || t === 'B') continue;
+			return false;
+		}
+		return true;
+	}
+	/* 从当前节点向前连续未吃子的手数；history[i].captured 为第 i 手的吃子 */
+	function countNoCapture(history, viewPos) {
+		var n = 0, i;
+		for (i = Math.min(viewPos, history.length - 1); i >= 1; i--) {
+			if (history[i] && history[i].captured) break;
+			n++;
+		}
+		return n;
+	}
+	/*
+	 * 纯判定：返回 null（未终局）或 {kind,title,reason}。
+	 * 不改动 APP/PLAY，便于内置自测直接调用。
+	 */
+	function adjudicate(board, turn, mySide, history, viewPos) {
+		if (!canAdjudicate(board)) return null;   /* 非法局面不判胜负和 */
+
+		var perp = PERP.detect(history && history.length ? history : [{ board: board, turn: turn }]);
+		if (perp) {
+			var won = perp.side !== mySide;
+			return {
+				kind: won ? 'win' : 'lose',
+				title: won ? '你赢了' : '你输了',
+				reason: (perp.side === 'r' ? '红方' : '黑方') +
+					(perp.type === 'check' ? '长将（连续将军构成重复局面）' : '长捉（连续追捉同一子构成重复局面）') +
+					'，' + (won ? '你赢了！' : '你输了。')
+			};
+		}
+
+		var legal = CORE.generateMoves(board, turn);
+		if (!legal.length) {
+			/* 将死与困毙均判负；区别仅在提示文案 */
+			var inChk = CORE.isInCheck(board, turn);
+			var win = turn !== mySide;
+			return {
+				kind: win ? 'win' : 'lose',
+				title: win ? '你赢了' : '你输了',
+				reason: (turn === 'r' ? '红方' : '黑方') +
+					(inChk ? '被将死' : '无子可动（困毙）') + '，' +
+					(win ? '你赢了！' : '你输了。')
+			};
+		}
+
+		var drawReason = '';
+		if (noAttackingForce(board)) drawReason = '双方均无取胜可能（仅剩将士象）';
+		else if (countNoCapture(history || [], viewPos) >= 120) {
+			drawReason = '连续 60 回合（120 手）双方均未吃子';
+		}
+		if (drawReason) return { kind: 'draw', title: '和棋', reason: drawReason + '，和棋。' };
+		return null;
+	}
+
 	function checkGameOver() {
 		if (PLAY.over) return;
-
-		/* 先查长将/长捉（与"无子可走"无关，是独立的禁手判负） */
-		var perp = PERP.detect(APP.history);
-		if (perp) {
-			var pn = perp.side === 'r' ? '红方' : '黑方';
-			var reason = perp.type === 'check'
-				? '长将（连续将军构成重复局面）'
-				: '长捉（连续追捉同一子构成重复局面）';
-			PLAY.over = true;
-			PLAY.result = pn + reason + '，' +
-				(perp.side === PLAY.mySide ? '你输了。' : '你赢了！');
-			PLAY.endKind = perp.side === PLAY.mySide ? 'lose' : 'win';
-			PLAY.endTitle = perp.side === PLAY.mySide ? '你输了' : '你赢了';
-			showEndOverlay();
-			return;
-		}
-
-		var legal = CORE.generateMoves(APP.board, APP.turn);
-		if (legal.length > 0) return;
+		var res = adjudicate(APP.board, APP.turn, PLAY.mySide, APP.history, APP.viewPos);
+		if (!res) return;
 		PLAY.over = true;
-		var inChk = CORE.isInCheck(APP.board, APP.turn);
-		if (inChk) {
-			PLAY.result = (APP.turn === 'r' ? '红方' : '黑方') + '被将死，' +
-				(APP.turn === PLAY.mySide ? '你输了。' : '你赢了！');
-			PLAY.endKind = APP.turn === PLAY.mySide ? 'lose' : 'win';
-			PLAY.endTitle = APP.turn === PLAY.mySide ? '你输了' : '你赢了';
-		} else {
-			PLAY.result = (APP.turn === 'r' ? '红方' : '黑方') + '无子可动（困毙），和棋。';
-			PLAY.endKind = 'draw';
-			PLAY.endTitle = '和棋';
-		}
+		PLAY.result = res.reason;
+		PLAY.endKind = res.kind;
+		PLAY.endTitle = res.title;
 		showEndOverlay();
 	}
 
@@ -1974,6 +2074,7 @@ var XQ = {};
 				return;
 			}
 			PLAY.moveCount++;
+			SOUND.playOpponentMove();   /* 仅引擎（对方）着子后提示 */
 			checkGameOver();
 			renderAll();
 		});
@@ -2573,6 +2674,21 @@ var XQ = {};
 	}
 
 	function bindEvents() {
+		/* 首次用户交互时解锁 AudioContext（自动播放策略要求），之后自动移除监听 */
+		function unlockAudio() {
+			SOUND.ensure();
+			document.removeEventListener('pointerdown', unlockAudio, true);
+			document.removeEventListener('keydown', unlockAudio, true);
+		}
+		document.addEventListener('pointerdown', unlockAudio, true);
+		document.addEventListener('keydown', unlockAudio, true);
+		var sndEl = document.getElementById('playSound');
+		if (sndEl) sndEl.onchange = function () {
+			SOUND.enabled = this.checked;
+			SOUND.save();
+			if (SOUND.enabled) SOUND.ensure();   /* 勾选本身也是一次用户交互 */
+		};
+
 		var svgEl = document.getElementById('board');
 		svgEl.addEventListener('pointerdown', onPointerDown, { passive: false });
 		svgEl.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -3124,12 +3240,62 @@ var XQ = {};
 			}
 			return true;
 		});
+		t('困毙判负而非和棋', function () {
+			/* 黑将(0,4)的前方与两侧均被有根红子控制：无着可动且未被将军 */
+			var fen = 'R2NkN2R/R3C4/9/9/9/9/9/9/9/4K4 b - - 0 1';
+			var st = S(fen);
+			if (CORE.isInCheck(st.board, 'b')) throw new Error('测试局面不应被将军');
+			if (CORE.generateMoves(st.board, 'b').length !== 0) throw new Error('测试局面应无合法着法');
+			var r = adjudicate(st.board, 'b', 'b', [{ board: st.board, turn: 'b' }], 0);
+			return !!r && r.kind === 'lose' && /困毙/.test(r.reason) && !/和棋/.test(r.reason);
+		});
+		t('非法局面不误判为和棋', function () {
+			var b1 = mk([[9, 4, 'K'], [5, 4, 'R']]);              /* 缺黑将 */
+			var b2 = mk([[9, 4, 'K'], [0, 4, 'k']]);              /* 将帅照面 */
+			return adjudicate(b1, 'b', 'b', [], 0) === null &&
+				adjudicate(b2, 'b', 'b', [], 0) === null;
+		});
+		t('双方无进攻子力判和棋', function () {
+			var st = S('3ak4/9/9/9/9/9/9/9/4A4/4K4 b - - 0 1');
+			if (CORE.generateMoves(st.board, 'b').length === 0) throw new Error('测试局面应有合法着法');
+			var r = adjudicate(st.board, 'b', 'b', [{ board: st.board, turn: 'b' }], 0);
+			return !!r && r.kind === 'draw' && /和棋/.test(r.reason) && !/困毙/.test(r.reason);
+		});
+		t('连续60回合无吃子判和棋', function () {
+			/* 用初始局面（有进攻子力）验证限着和棋，避免与"无取胜可能"混淆 */
+			var st = S(INITIAL_FEN);
+			var hist = [], i;
+			for (i = 0; i <= 120; i++) hist.push({ board: cloneBoard(st.board), turn: 'b' });
+			if (XQ.countNoCapture(hist, 120) !== 120) throw new Error('无吃子手数统计错误');
+			var withCap = [
+				{ board: st.board, turn: 'b' },
+				{ board: st.board, turn: 'r', captured: 'P' }
+			];
+			if (XQ.countNoCapture(withCap, 1) !== 0) throw new Error('吃子应重置计数');
+			var r = adjudicate(st.board, 'b', 'b', hist, 120);
+			return !!r && r.kind === 'draw' && /60 回合/.test(r.reason);
+		});
+		t('引擎不把困毙当作和棋分', function () {
+			var api = ENGINE.loadLocal();
+			if (!api) throw new Error('引擎源码不可用');
+			var r = api.bestMove('R2NkN2R/R3C4/9/9/9/9/9/9/9/4K4 b - - 0 1', 1, 200, {});
+			return r.move === null && r.score <= -29000;
+		});
+		t('引擎将无取胜可能局面视为和棋', function () {
+			var api = ENGINE.loadLocal();
+			if (!api) throw new Error('引擎源码不可用');
+			var r = api.bestMove('3ak4/9/9/9/9/9/9/9/4A4/4K4 b - - 0 1', 1, 200, {});
+			return r.move === null && r.score === 0;
+		});
 
 		return { total: total, pass: pass, results: results };
 	}
 
 	/* ===== 模块 11：启动 ===== */
 	function init() {
+		SOUND.load();
+		var sndEl = document.getElementById('playSound');
+		if (sndEl) sndEl.checked = SOUND.enabled;
 		VIEW.init(document.getElementById('board'));
 		VIEW.setFlipped(false);
 		buildPalette();
@@ -3148,13 +3314,15 @@ var XQ = {};
 	/* 暴露到全局，便于控制台调试 */
 	XQ.CORE = CORE; XQ.FEN = FEN; XQ.NOTATION = NOTATION;
 	XQ.VIEW = VIEW; XQ.STORE = STORE; XQ.APP = APP; XQ.PRESETS = PRESETS;
-	XQ.ENGINE = ENGINE; XQ.PLAY = PLAY;
+	XQ.ENGINE = ENGINE; XQ.PLAY = PLAY; XQ.SOUND = SOUND;
 	XQ.selfTest = selfTest;
 	XQ.toFen = currentFen;
 	/* 供自动化测试与调试：走子与局面装载 */
 	XQ.loadFen = loadFen;
 	XQ.doMove = doMove;
 	XQ.checkGameOver = checkGameOver;
+	XQ.adjudicate = adjudicate;
+	XQ.countNoCapture = countNoCapture;
 
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', init);
@@ -3729,6 +3897,18 @@ var XQ = {};
 		return isAttacked(pos, k, side === RED ? BLACK : RED);
 	}
 
+	/* 双方均无进攻子力（仅剩将士象）：无取胜可能，按和棋处理 */
+	function noWinningMaterial(pos) {
+		for (var sq = 0; sq < MBOX; sq++) {
+			var p = pos.board[sq];
+			if (!p) continue;
+			var t = pieceType(p);
+			if (t === KING || t === ADVISOR || t === BISHOP) continue;
+			return false;
+		}
+		return true;
+	}
+
 	/* ---------- 评估 ---------- */
 	var VALUE = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	VALUE[KING] = 0; VALUE[ADVISOR] = 220; VALUE[BISHOP] = 220;
@@ -3955,6 +4135,7 @@ var XQ = {};
 	function search(pos, depth, alpha, beta, ply) {
 		nodes++;
 		if (timeUp()) return 0;
+		if (noWinningMaterial(pos)) return 0;   /* 双方均无取胜可能 */
 
 		var side = pos.side;
 		var inChk = inCheck(pos, side);
@@ -3978,8 +4159,8 @@ var XQ = {};
 
 		var moves = legalMoves(pos);
 		if (!moves.length) {
-			/* 无着可走：将死（负分）或困毙（0） */
-			return inChk ? (-MATE + ply) : 0;
+			/* 将死与困毙均判负：中国象棋没有国际象棋的"逼和" */
+			return -MATE + ply;
 		}
 		orderMoves(pos, moves);
 		/* 置换表着法优先 */
@@ -4071,14 +4252,18 @@ var XQ = {};
 		curAge++;
 		deadline = maxMs ? Date.now() + maxMs : 0;
 		var bestMove = null, bestScore = 0, depth, score, i, moves, saved, mv;
-		var startSide = pos.side;
 		/* 记录每层每个着法的分数，供随机挑选 */
 		var scored = [];
 
 		for (depth = 1; depth <= maxDepth; depth++) {
+			if (noWinningMaterial(pos)) {
+				/* 和棋局面不再给出着法，交由主程序按规则弹出和棋提示 */
+				return { move: null, score: 0, depth: depth - 1, nodes: nodes };
+			}
 			moves = legalMoves(pos);
 			if (!moves.length) {
-				return { move: null, score: inCheck(pos, startSide) ? -MATE : 0, depth: depth, nodes: nodes };
+				/* 困毙与将死同为负分 */
+				return { move: null, score: -MATE, depth: depth, nodes: nodes };
 			}
 			orderMoves(pos, moves);
 			var alpha = -INF, beta = INF;
