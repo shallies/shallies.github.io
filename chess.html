@@ -779,6 +779,62 @@ var XQ = {};
 	};
 
 	/*
+	 * 真根判定（规则 24.15~24.16）：
+	 * 攻方吃掉目标子后，守方若有其他子能合法反吃，则目标为"有根子"，
+	 * 不构成"捉"；假根按无根处理。
+	 */
+	PERP.hasRealRoot = function (board, targetSq, defSide, attackerSq) {
+		var b = board.slice();
+		var cap = CORE.makeMove(b, attackerSq, targetSq);
+		if (!cap) return false;
+		var i;
+		for (i = 0; i < SIZE; i++) {
+			if (!b[i] || colorOf(b[i]) !== defSide || i === targetSq) continue;
+			if (CORE.pseudoTargets(b, i).indexOf(targetSq) < 0) continue;
+			if (CORE.isLegalMove(b, i, targetSq)) return true;
+		}
+		return false;
+	};
+
+	/*
+	 * 是否构成规则意义上的"被捉子"：
+	 * 只针对有子力价值的无根子；将帅不算捉（攻击将帅是将军），
+	 * 士象按闲处理，未过河兵卒不算得子（26.7）。
+	 */
+	PERP.isChaseVictim = function (board, sq, bySide, attackerSq) {
+		var p = board[sq];
+		if (!p) return false;
+		var t = typeOf(p);
+		if (t === 'K' || t === 'A' || t === 'B') return false;
+		if (t === 'P' && !crossedRiver(p, Math.floor(sq / COLS))) return false;
+		if (PERP.hasRealRoot(board, sq, colorOf(p), attackerSq)) return false;
+		return true;
+	};
+
+	/*
+	 * 这一手是否新产生"捉"（规则 29.2：捉产生于刚走的这着棋）。
+	 * 只认"所走动子"直接攻击到的目标，不把其他子原有的攻击算作新捉。
+	 * 规则 26.1：帅（将）、兵（卒）本身允许长捉，直接返回 -1。
+	 */
+	PERP.chaseTargetId = function (boardBefore, from, to, turn, idAt) {
+		var moved = boardBefore[from];
+		if (!moved) return -1;
+		var t = typeOf(moved);
+		if (t === 'K' || t === 'P') return -1;
+		var b = boardBefore.slice();
+		CORE.makeMove(b, from, to);
+		var tgts = CORE.pseudoTargets(b, to), i, ch, id;
+		for (i = 0; i < tgts.length; i++) {
+			ch = b[tgts[i]];
+			if (!ch || colorOf(ch) === turn) continue;
+			if (!PERP.isChaseVictim(b, tgts[i], turn, to)) continue;
+			id = idAt[tgts[i]];
+			if (id) return id;
+		}
+		return -1;
+	};
+
+	/*
 	 * 分析对局历史，检测长将/长捉。
 	 * hist: [{board, turn, from, to}]，第 0 项为初始局面。
 	 * 返回 null（无违规）或 { type:'check'|'chase', side, detail }。
@@ -787,26 +843,26 @@ var XQ = {};
 		var n = hist.length;
 		if (n < 5) return null;
 
-		/* 收集每个局面的签名及其出现位置 */
+		/* 收集每个局面的签名 */
 		var sigs = [], i, j;
 		for (i = 0; i < n; i++) sigs.push(PERP.signature(hist[i].board, hist[i].turn));
 
-	/*
-		 * 同一签名出现 2 次即构成一个完整循环：
-		 * 从第 1 次出现到第 2 次出现之间的着法可以无限重复，
-		 * 这正是长将/长捉的形态。
+		/*
+		 * 规则 24.9~24.11：长将/长捉须"形成循环达三次"。
+		 * 因此同一签名（棋盘 + 行棋方）至少出现 3 次才进入判定。
 		 *
-		 * 循环区间取"第 1 次出现 → 最后一次出现"，覆盖整个重复过程，
-		 * 这样追捉链的长度才反映真实的连续施压次数。
+		 * 分析区间取"首次重复局面之前那一手"到"末次重复局面之前那一手"：
+		 * 这样每一次重复对应的攻击着法都被计入，正好核对是否连续三次。
+		 * 只在签名首次出现处处理一次，避免重复扫描同一循环。
 		 */
 		for (i = 0; i < n; i++) {
-			var first = -1, last = -1;
-			for (j = i; j < n; j++) {
-				if (sigs[j] !== sigs[i]) continue;
-				if (first < 0) first = j; else last = j;
-			}
-			if (first < 0 || last < 0) continue;
-			var res = PERP.analyzeCycle(hist, first, last);
+			var occ = [];
+			for (j = i; j < n; j++) if (sigs[j] === sigs[i]) occ.push(j);
+			if (occ.length < 3 || i !== occ[0]) continue;
+			var mBegin = Math.max(1, occ[0] - 1);
+			var mEnd = occ[occ.length - 1] - 1;
+			if (mEnd - mBegin + 1 < 3) continue;
+			var res = PERP.analyzeCycle(hist, mBegin - 1, mEnd);
 			if (res) return res;
 		}
 		return null;
@@ -818,23 +874,19 @@ var XQ = {};
 	 * 需判定：是谁在重复？重复的性质是长将还是长捉？
 	 */
 	PERP.analyzeCycle = function (hist, start, end) {
-		var len = end - start;
-		if (len < 2) return null;
+		if (end - start < 3) return null;
 
 		/*
-		 * 循环区间 [start, end] 内的着法 hist[start+1 .. end]。
-		 * 双方轮流走，循环长度必为偶数，双方各走 len/2 步。
-		 *
-		 * 判定"重复发起方"看该方每一步施加的是不是同一种威胁：
-		 *   长将 —— 该方每一步都是将军；
-		 *   长捉 —— 该方每一步都在追捉对方的同一枚子。
-		 *
-		 * 长捉的关键：被追的子会移动（否则就是困毙），
-		 * 所以必须跟踪"同一枚棋子"而非固定格子。
-		 * 这里用 idAt 数组为对方的子分配身份，循环中随走子更新其位置。
+		 * 统计区间内双方每手性质（规则 24.9~24.13）：
+		 *   checks —— 将军着；chases —— 新产生"捉"的着；
+		 *   某方若每一步都是"打"（将/捉）且循环达三次，即属禁止着法。
+		 * 长捉可追一子或数子，故按连续"捉"手数统计，不再限定同一枚子。
 		 */
-		var stats = { r: { checks: 0, steps: 0 }, b: { checks: 0, steps: 0 } };
-		var i, turn, mv, ch, id, slot;
+		var stats = {
+			r: { steps: 0, checks: 0, chases: 0 },
+			b: { steps: 0, checks: 0, chases: 0 }
+		};
+		var i, turn, mv, id;
 
 		/* 为循环起点局面上的每枚子分配身份 id（0 表示无子） */
 		var idAt = new Int16Array(SIZE);
@@ -844,90 +896,57 @@ var XQ = {};
 			idAt[i] = nextId++;
 		}
 
-		/* 每方各自的追捉链：记录被追子���身份 id 与连续次数 */
-		var chase = { r: { id: -1, count: 0 }, b: { id: -1, count: 0 } };
-		/* 各身份当前所在的格子（用于把攻击目标换算成 id） */
-		var posOf = {};
-		for (i = 0; i < SIZE; i++) if (idAt[i]) posOf[idAt[i]] = i;
-
 		for (i = start + 1; i <= end; i++) {
 			turn = hist[i - 1].turn;      /* 这一手的走子方 */
 			mv = hist[i];
 			if (!mv.from && mv.from !== 0) continue;
-			var st = stats[turn];
-			var cs = chase[turn];
-			st.steps++;
 
-			/* 判定将军须用走之前的盘面（mv.board 是走完后的） */
-			if (PERP.isCheckMove(hist[i - 1].board, turn, mv.from, mv.to)) {
-				st.checks++;
+			/* 规则 24.9：长将的"首着吃子"不计算在内；吃子也不算新产生的捉 */
+			if (!mv.captured) {
+				var st = stats[turn];
+				st.steps++;
+				if (PERP.isCheckMove(hist[i - 1].board, turn, mv.from, mv.to)) st.checks++;
+				if (PERP.chaseTargetId(hist[i - 1].board, mv.from, mv.to, turn, idAt) >= 0) st.chases++;
 			}
 
-			/*
-			 * 长捉：找出这一步攻击到的对方棋子（走完之后的盘面上判定）。
-			 * 只统计攻击方的着法；守方那手是被动应对，不构成"追"。
-			 */
-			var board = hist[i - 1].board;
-			var cap = CORE.makeMove(board, mv.from, mv.to);
-			var tgtId = -1, k, pch, pid;
-			for (k = 0; k < SIZE; k++) {
-				pch = board[k];
-				if (!pch || colorOf(pch) === turn) continue;
-				if (!isSquareAttacked(board, k, turn)) continue;
-				/* 换算成身份 id */
-				pid = idAt[k];
-				if (!pid) {           /* 这枚子是刚被吃掉的？不可能，攻击方吃的是对方子 */ continue; }
-				tgtId = pid;
-				break;
-			}
-			CORE.undoMove(board, mv.from, mv.to, cap);
-
-			if (tgtId >= 0) {
-				if (cs.id < 0 || cs.id === tgtId) {
-					cs.id = tgtId;
-					cs.count++;
-				} else {
-					/* 换了被追的子 —— 重新起链 */
-					cs.id = tgtId;
-					cs.count = 1;
-				}
-			} else {
-				/* 这一手没攻击到对方的子 */
-				cs.id = -1;
-				cs.count = 0;
-			}
-
-			/* 更新身份位置：这一步若移动了某枚子，它的新位置要同步 */
+			/* 同步身份位置：若此手吃子，清除被吃子的身份 */
 			if (mv.from !== mv.to) {
+				idAt[mv.to] = 0;
 				id = idAt[mv.from];
 				idAt[mv.from] = 0;
 				idAt[mv.to] = id;
-				if (id) posOf[id] = mv.to;
 			}
 		}
 
-		/*
-		 * 长将：循环内某方每一步都是将军。
-		 * "每步都是将军"已能区分发起方——被将方是应将方，其着法不是将军。
-		 */
-		if (stats.r.steps >= 2 && stats.r.checks === stats.r.steps) {
-			return { type: 'check', side: 'r', steps: stats.r.steps };
+		function forbiddenKind(st) {
+			if (st.steps < 3) return null;                     /* 未达"循环三次" */
+			if (st.checks === st.steps) return 'check';        /* 长将 */
+			if (st.chases === st.steps) return 'chase';        /* 长捉一子或数子 */
+			/* 一将一捉、数将一捉等亦属禁止着法（24.13） */
+			if (st.checks + st.chases === st.steps && st.checks > 0 && st.chases > 0) return 'mix';
+			return null;
 		}
-		if (stats.b.steps >= 2 && stats.b.checks === stats.b.steps) {
-			return { type: 'check', side: 'b', steps: stats.b.steps };
-		}
+		var fr = forbiddenKind(stats.r), fb = forbiddenKind(stats.b);
+		if (!fr && !fb) return null;
 
-		/*
-		 * 长捉：循环内某方连续 3 步以上追捉对方的同一枚子。
-		 * 追捉方是攻方，被追方每步只能被动应对 —— 构成重复局面。
-		 */
-		if (chase.r.count >= 3) {
-			return { type: 'chase', side: 'r', steps: chase.r.count };
+		/* 25.1：任何情况下都不允许单方面长将，长将方不变作负 */
+		if (fr === 'check' || fb === 'check') {
+			var cs = fr === 'check' ? 'r' : 'b';
+			return { type: 'check', side: cs, steps: stats[cs].checks };
 		}
-		if (chase.b.count >= 3) {
-			return { type: 'chase', side: 'b', steps: chase.b.count };
+		/* 25.4 / 26.9.4：双方均为禁止着法（且非单方长将），不变作和 */
+		if (fr && fb) {
+			return { type: 'draw', reason: '双方均为禁止着法（' +
+				(fr === 'chase' ? '长捉' : '一将一捉') + '对' +
+				(fb === 'chase' ? '长捉' : '一将一捉') + '）' };
 		}
-		return null;
+		/* 25.3：一方禁止、另一方允许，由犯例方变着，不变作负 */
+		var side = fr ? 'r' : 'b';
+		return {
+			type: fr || fb,
+			side: side,
+			steps: stats[side].chases
+		};
 	};
 
 	/* ===== 模块 2：FEN 读写 ===== */
@@ -1870,12 +1889,18 @@ var XQ = {};
 
 		var perp = PERP.detect(history && history.length ? history : [{ board: board, turn: turn }]);
 		if (perp) {
+			/* 双方均为禁止着法：规则 25.4 / 26.9.4 判和 */
+			if (perp.type === 'draw') {
+				return { kind: 'draw', title: '和棋', reason: (perp.reason || '双方均为禁止着法') + '，和棋。' };
+			}
 			var won = perp.side !== mySide;
+			var label = perp.type === 'check' ? '长将（连续将军构成三次循环）' :
+				(perp.type === 'chase' ? '长捉（连续追捉无根子构成三次循环）' :
+					'一将一捉（循环三次的禁止着法）');
 			return {
 				kind: won ? 'win' : 'lose',
 				title: won ? '你赢了' : '你输了',
-				reason: (perp.side === 'r' ? '红方' : '黑方') +
-					(perp.type === 'check' ? '长将（连续将军构成重复局面）' : '长捉（连续追捉同一子构成重复局面）') +
+				reason: (perp.side === 'r' ? '红方' : '黑方') + label +
 					'，' + (won ? '你赢了！' : '你输了。')
 			};
 		}
@@ -3028,6 +3053,21 @@ var XQ = {};
 			return CORE.pseudoTargets(board, from).indexOf(to) >= 0;
 		}
 		function S(fen) { return FEN.parse(fen); }
+		/* 由 FEN + 着法序列（[fromRC,toRC]）构造 PERP 所需的历史 */
+		function histFrom(fen, moves) {
+			var st = S(fen), h = [{ board: st.board.slice(), turn: st.turn }], i;
+			for (i = 0; i < moves.length; i++) {
+				var from = rc2idx(moves[i][0][0], moves[i][0][1]);
+				var to = rc2idx(moves[i][1][0], moves[i][1][1]);
+				if (!CORE.isLegalMove(h[i].board, from, to)) {
+					throw new Error('测试着法非法（第 ' + (i + 1) + ' 手）');
+				}
+				var b = h[i].board.slice();
+				var cap = CORE.makeMove(b, from, to);
+				h.push({ board: b, turn: otherSide(h[i].turn), from: from, to: to, captured: cap });
+			}
+			return h;
+		}
 
 		t('初始 FEN 往返一致', function () {
 			var st = S(INITIAL_FEN);
@@ -3288,6 +3328,63 @@ var XQ = {};
 			return r.move === null && r.score === 0;
 		});
 
+		/* ===== 长将 / 长捉 判负逻辑回归（自设计残局） ===== */
+		t('长将：红车连续将军三次判负', function () {
+			/* 红帅(9,5)、红车(1,4)；黑将(0,4)。车在(1,4)/(1,3)交替将军，黑将往返应将 */
+			var fen = '4k4/4R4/9/9/9/9/9/9/9/5K3 b - - 0 1';
+			var mv = [
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]],
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'check' && r.side === 'r';
+		});
+		t('长将：黑车连续将军三次判负（镜像）', function () {
+			/* 黑车(8,4)/(8,3)交替将军，红帅往返应将 */
+			var fen = '5k3/9/9/9/9/9/9/9/4r4/4K4 r - - 0 1';
+			var mv = [
+				[[9, 4], [9, 3]], [[8, 4], [8, 3]],
+				[[9, 3], [9, 4]], [[8, 3], [8, 4]],
+				[[9, 4], [9, 3]], [[8, 4], [8, 3]],
+				[[9, 3], [9, 4]], [[8, 3], [8, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'check' && r.side === 'b';
+		});
+		t('未达三次循环不判长将', function () {
+			var fen = '4k4/4R4/9/9/9/9/9/9/9/5K3 b - - 0 1';
+			var mv = [
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
+			];
+			return PERP.detect(histFrom(fen, mv)) === null;
+		});
+		t('长捉无根子：红车追黑车判负', function () {
+			/* 红车在(5,4)/(6,4)交替，始终捉(4,4)的无根黑车；黑将只是闲着 */
+			var fen = '4k4/9/9/9/4r4/4R4/9/9/9/5K3 r - - 0 1';
+			var mv = [
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]],
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'chase' && r.side === 'r';
+		});
+		t('长捉有根子：有保护不判负', function () {
+			/* 同上局面，黑(4,3)车保护(4,4)车：属"跟"而非"捉" */
+			var fen = '4k4/9/9/9/3rr4/4R4/9/9/9/5K3 r - - 0 1';
+			var mv = [
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]],
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]]
+			];
+			return PERP.detect(histFrom(fen, mv)) === null;
+		});
+
 		return { total: total, pass: pass, results: results };
 	}
 
@@ -3323,6 +3420,7 @@ var XQ = {};
 	XQ.checkGameOver = checkGameOver;
 	XQ.adjudicate = adjudicate;
 	XQ.countNoCapture = countNoCapture;
+	XQ.PERP = PERP;
 
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', init);
