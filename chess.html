@@ -2116,6 +2116,11 @@ var XQ = {};
 		playUpdateInfo();
 	}
 
+	/* 对弈进行中：尚未终局且对局仍激活。终局后允许翻棋谱研究。 */
+	function playInProgress() {
+		return APP.mode === 'play' && PLAY.active && !PLAY.over;
+	}
+
 	/* 本局起始局面：终局面板重置用；尚未开局时回退到当前选择 */
 	function playStartFen() {
 		if (PLAY.startFen) return PLAY.startFen;
@@ -2393,9 +2398,10 @@ var XQ = {};
 		if (pp) pp.style.display = (APP.mode === 'play') ? '' : 'none';
 		var sp = document.getElementById('panelSetup');
 		if (sp) sp.style.display = (APP.mode === 'play') ? 'none' : '';
-		/* 对弈中禁用会破坏对局状态的控件 */
-		var inPlay = (APP.mode === 'play' && PLAY.active);
+		/* 对弈进行中禁用会破坏对局状态的控件；终局后放开，便于研究棋谱 */
+		var inPlay = playInProgress();
 		var ids = ['btnUndo', 'btnRedo', 'btnPrev', 'btnNext', 'btnRestart', 'btnSwapTurn',
+			'qUndo', 'qRedo', 'qPrev', 'qNext',
 			'btnApplyFen', 'btnPasteFen', 'btnClearGame', 'btnCopyGame', 'btnCopyGameFen'];
 		for (var k = 0; k < ids.length; k++) {
 			var el2 = document.getElementById(ids[k]);
@@ -2577,6 +2583,11 @@ var XQ = {};
 				'</div></div>';
 		}
 		box.innerHTML = html;
+		/* 对弈进行中禁止载入收藏局面，避免中途换盘破坏对局 */
+		if (playInProgress()) {
+			var loads = box.querySelectorAll('button[data-act="load"]'), k;
+			for (k = 0; k < loads.length; k++) loads[k].disabled = true;
+		}
 	}
 	function escapeHtml(s) {
 		return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -3018,6 +3029,7 @@ var XQ = {};
 			for (i = 0; i < items.length; i++) if (items[i].id === id) it = items[i];
 			if (!it) return;
 			if (act === 'load') {
+				if (playInProgress()) { toast('对弈中不能载入收藏局面，请先结束对局', true); return; }
 				APP.marks = it.marks || []; APP.arrows = it.arrows || [];
 				if (loadFen(it.fen)) toast('已载入：' + it.name);
 			} else if (act === 'rename') {
@@ -3077,6 +3089,7 @@ var XQ = {};
 		document.getElementById('moveList').addEventListener('click', function (e) {
 			var li = e.target.closest ? e.target.closest('li[data-pos]') : null;
 			if (!li) return;
+			if (playInProgress()) { toast('对弈中请通过「悔棋」调整棋局', true); return; }
 			stepTo(parseInt(li.getAttribute('data-pos'), 10));
 		});
 
@@ -3087,6 +3100,11 @@ var XQ = {};
 			if (tag && /input|textarea|select/i.test(tag)) return;
 			if (e.target && e.target.isContentEditable) return;
 			if (helpIsOpen()) return;   /* 阅读说明时不触发棋盘快捷键 */
+			/* 对弈进行中禁用撤销/跳转快捷键：它们是普通模式的棋谱操作，不能绕过对弈专用控件 */
+			if (playInProgress()) {
+				if (e.key === 'f' || e.key === 'F') doFlip();
+				return;
+			}
 			if (e.ctrlKey || e.metaKey) {
 				if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
 				else if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); redo(); }
@@ -3657,6 +3675,8 @@ var XQ = {};
 	XQ.hideEndOverlay = hideEndOverlay;
 	XQ.openHelp = openHelp;
 	XQ.closeHelp = closeHelp;
+	XQ.renderAll = renderAll;
+	XQ.playInProgress = playInProgress;
 
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', init);
@@ -3828,6 +3848,8 @@ var XQ = {};
 			p = board[sq];
 			if (p) h ^= ZOB[p][sq];
 		}
+		/* ZOB[15][0] 是全局哈希盐，不是行棋方键；行棋方用下面的固定键区分。
+		   makeMove/undoMove 不得翻转该盐，否则增量哈希会与 FEN 解析哈希失配。 */
 		h ^= ZOB[15][0];
 		if (side === BLACK) h ^= 0x5bf03635;
 		/* 保持有符号 32 位，与 ttKey(Int32Array) 的存储形式一致，
@@ -4168,14 +4190,12 @@ var XQ = {};
 		if (p === KING) pos.king[RED] = mv.to;
 		if (p === 8) pos.king[BLACK] = mv.to;
 		pos.side = pos.side === RED ? BLACK : RED;
-		pos.hash ^= ZOB[15][0];
 		if (pos.side === BLACK) pos.hash ^= 0x5bf03635;
 		return cap;
 	}
 	function undoMove(pos, mv, cap) {
 		var p = pos.board[mv.to];
 		pos.side = pos.side === RED ? BLACK : RED;
-		pos.hash ^= ZOB[15][0];
 		if (pos.side === BLACK) pos.hash ^= 0x5bf03635;
 		pos.board[mv.from] = p;
 		pos.board[mv.to] = cap;
@@ -4229,18 +4249,6 @@ var XQ = {};
 		if (k < 0) return false;
 		if (kingsFacing(pos)) return true;
 		return isAttacked(pos, k, side === RED ? BLACK : RED);
-	}
-
-	/* 双方均无进攻子力（仅剩将士象）：无取胜可能，按和棋处理 */
-	function noWinningMaterial(pos) {
-		for (var sq = 0; sq < MBOX; sq++) {
-			var p = pos.board[sq];
-			if (!p) continue;
-			var t = pieceType(p);
-			if (t === KING || t === ADVISOR || t === BISHOP) continue;
-			return false;
-		}
-		return true;
 	}
 
 	/* ---------- 评估 ---------- */
@@ -4329,10 +4337,24 @@ var XQ = {};
 		return v;
 	}
 
+	/* 是否至少一方还有车马炮兵（卒）；只剩将士象则双方均无取胜可能 */
+	function hasWinningForce(pos) {
+		var sq, p, t;
+		for (sq = 0; sq < MBOX; sq++) {
+			p = pos.board[sq];
+			if (!p) continue;
+			t = pieceType(p);
+			if (t === ROOK || t === CANNON || t === KNIGHT || t === PAWN) return true;
+		}
+		return false;
+	}
+
 	function evaluate(pos) {
 		var score = 0, sq, p, t, side;
 		var mobility = [0, 0];
 		var kingSafety = [0, 0];
+		/* 双方均无取胜可能，按和棋处理 */
+		if (!hasWinningForce(pos)) return 0;
 
 		for (sq = 0; sq < MBOX; sq++) {
 			p = pos.board[sq];
@@ -4469,7 +4491,6 @@ var XQ = {};
 	function search(pos, depth, alpha, beta, ply) {
 		nodes++;
 		if (timeUp()) return 0;
-		if (noWinningMaterial(pos)) return 0;   /* 双方均无取胜可能 */
 
 		var side = pos.side;
 		var inChk = inCheck(pos, side);
@@ -4493,7 +4514,7 @@ var XQ = {};
 
 		var moves = legalMoves(pos);
 		if (!moves.length) {
-			/* 将死与困毙均判负：中国象棋没有国际象棋的"逼和" */
+			/* 象棋中困毙同样判负，不按国际象棋的逼和处理 */
 			return -MATE + ply;
 		}
 		orderMoves(pos, moves);
@@ -4581,22 +4602,21 @@ var XQ = {};
 		maxDepth = maxDepth || 4;
 		var randomness = opts.randomness || 0;
 		var repHashes = opts.repHashes || null;   /* 历史局面哈希，用于禁止长将长捉 */
+		/* 双方均无取胜子力：规则上已是和棋，无需再走 */
+		if (!hasWinningForce(pos)) return { move: null, score: 0, depth: 0, nodes: 0 };
 		nodes = 0;
 		aborted = false;
 		curAge++;
 		deadline = maxMs ? Date.now() + maxMs : 0;
 		var bestMove = null, bestScore = 0, depth, score, i, moves, saved, mv;
+		var startSide = pos.side;
 		/* 记录每层每个着法的分数，供随机挑选 */
 		var scored = [];
 
 		for (depth = 1; depth <= maxDepth; depth++) {
-			if (noWinningMaterial(pos)) {
-				/* 和棋局面不再给出着法，交由主程序按规则弹出和棋提示 */
-				return { move: null, score: 0, depth: depth - 1, nodes: nodes };
-			}
 			moves = legalMoves(pos);
 			if (!moves.length) {
-				/* 困毙与将死同为负分 */
+				/* 将死与困毙均判负 */
 				return { move: null, score: -MATE, depth: depth, nodes: nodes };
 			}
 			orderMoves(pos, moves);
@@ -4799,7 +4819,7 @@ var XQ = {};
 				<li>点击棋谱列表中的任一步，可直接跳转到该局面；当前步高亮显示。</li>
 				<li><b>复制棋谱</b>：复制中文着法文本。<b>复制棋谱+FEN</b>：导出含起始 FEN 的完整文本，便于分享。<b>清空棋谱</b>：保留当前盘面，清空走子历史。</li>
 				<li>走子遵循完整中国象棋规则（含蹩马腿、塞象眼、九宫、过河、将帅照面、送将检测等）；非法着法会在屏幕下方说明原因。</li>
-				<li>对弈进行中，撤销、重做、跳转、换边、清空/复制棋谱、应用 FEN 等按钮会被禁用，防止破坏对局状态。</li>
+				<li>对弈进行中，撤销、重做、跳转、换边、清空/复制棋谱、应用 FEN 等按钮，以及相应的键盘快捷键、移动端快捷导航、棋谱列表跳转和收藏载入都会被禁用，防止破坏对局状态；调整棋局请用对弈面板的“悔棋”。终局后这些操作会重新开放，便于研究棋谱。</li>
 			</ul>
 
 			<h3 id="h-fen">4. FEN 局面</h3>
