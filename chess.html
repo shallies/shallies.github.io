@@ -235,6 +235,66 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 .endacts { display: flex; gap: 10px; justify-content: center; }
 .endacts .btn { padding: 9px 18px; }
 
+/* ===== 使用说明覆盖层 ===== */
+.helpmask {
+	position: fixed; inset: 0; z-index: 110;
+	display: flex; align-items: center; justify-content: center;
+	padding: 24px; background: rgba(10,7,4,.78);
+	backdrop-filter: blur(4px);
+}
+.helpmask[hidden] { display: none; }
+.helpbox {
+	width: min(980px, 100%); max-height: min(88vh, 920px); overflow: auto;
+	background: linear-gradient(180deg, #3b2b18, #241809);
+	border: 1px solid rgba(214,168,102,.45); border-radius: 16px;
+	box-shadow: 0 22px 60px rgba(0,0,0,.6);
+}
+.helphead {
+	position: sticky; top: 0; z-index: 2;
+	display: flex; align-items: center; gap: 12px;
+	padding: 14px 20px; background: rgba(48,34,18,.97);
+	border-bottom: 1px solid rgba(214,168,102,.28);
+}
+.helphead h2 { margin: 0; font-size: 18px; color: #f3e2c4; letter-spacing: 1px; }
+.helphead .btn { margin-left: auto; }
+.helpbody { padding: 16px 24px 28px; font-size: 13.5px; line-height: 1.75; color: #e2d0b0; }
+.helpbody h3 {
+	margin: 20px 0 8px; font-size: 15px; color: #f0c987;
+	border-left: 3px solid #a9793f; padding-left: 9px;
+}
+.helpbody h4 { margin: 14px 0 5px; font-size: 13.5px; color: #e9c98d; }
+.helpbody p { margin: 6px 0; }
+.helpbody ul, .helpbody ol { margin: 6px 0; padding-left: 22px; }
+.helpbody li { margin: 3px 0; }
+.helpbody b, .helpbody strong { color: #f4dfb8; }
+.helptoc {
+	display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+	gap: 6px; margin: 10px 0 4px;
+}
+.helptoc a {
+	display: block; padding: 6px 9px; border-radius: 7px;
+	background: rgba(255,255,255,.05); color: #f0c987;
+	text-decoration: none; font-size: 12.5px;
+}
+.helptoc a:hover { background: rgba(169,121,63,.28); }
+.helpcard {
+	margin: 10px 0; padding: 10px 13px; border-radius: 9px;
+	background: rgba(0,0,0,.2); border: 1px solid rgba(255,255,255,.09);
+}
+.helpbody code, .kbd {
+	font-family: Consolas, Menlo, monospace; font-size: 12px;
+	background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.16);
+	border-radius: 4px; padding: 1px 5px; color: #f0dcb4;
+}
+.helptable { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 12.5px; }
+.helptable th, .helptable td {
+	border: 1px solid rgba(255,255,255,.12); padding: 6px 9px;
+	text-align: left; vertical-align: top;
+}
+.helptable th { color: #e9c98d; background: rgba(169,121,63,.16); font-weight: 600; }
+.helpnote { color: #c7b393; font-size: 12.5px; }
+.helpdanger { color: #ff9c8a; }
+
 /* ===== 移动端 ===== */
 @media (max-width: 900px) {
 	.wrap { padding: 8px 8px 96px; }
@@ -256,6 +316,10 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 	#toast { bottom: 76px; }
 	.pal button { font-size: 21px; }
 	.movelist { max-height: 150px; }
+	.helpmask { padding: 8px; }
+	.helpbox { max-height: 94vh; }
+	.helpbody { padding: 12px 15px 24px; }
+	.helphead { padding: 12px 14px; }
 }
 @media (pointer: coarse) {
 	.btn { padding: 10px 13px; }
@@ -277,6 +341,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 		</div>
 		<button class="btn" id="btnFlip" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
 		<button class="btn" id="btnSelftest" title="运行内置规则回归测试">规则自测</button>
+		<button class="btn" id="btnHelp" title="查看完整使用说明">帮助</button>
 		<div class="turn" id="turnInd"><span class="dot r"></span>红方走棋</div>
 	</header>
 
@@ -320,7 +385,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 					<label class="sw"><input type="checkbox" id="playSound" checked>落子提示音</label>
 				</div>
 				<div class="playinfo" id="playInfo">未开始对局</div>
-				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分为引擎视角；大师/宗师思考较久，请耐心等待。提示音仅在对方着子后播放。</p>
+				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师/宗师思考较久，请耐心等待。提示音仅在对方着子后播放。</p>
 			</div>
 
 			<div class="panel" id="panelSetup">
@@ -1610,7 +1675,7 @@ var XQ = {};
 				osc.stop(t0 + delay + dur + 0.02);
 			}
 			try {
-				hit(760, 0.085, 0.22, 'triangle', 0);
+				hit(760, 0.085, 0.16, 'triangle', 0);
 				hit(1180, 0.050, 0.07, 'sine', 0.010);
 			} catch (e) { /* 音频不可用时静默降级，不影响对弈 */ }
 		}
@@ -1793,6 +1858,7 @@ var XQ = {};
 		job: null,            /* 当前任务类型：'move' 走棋 / 'hint' 提示 */
 		pendingMove: false,   /* 有待执行的引擎走棋（提示结束后补走） */
 		over: false,          /* 对局结束 */
+		startFen: '',         /* 本局起始局面：供终局面板重置使用 */
 		result: '',           /* 结束原因 */
 		score: 0,             /* 引擎评估分（引擎视角） */
 		depth: 0,
@@ -1839,6 +1905,26 @@ var XQ = {};
 		var mask = document.getElementById('endMask');
 		if (mask) mask.hidden = true;
 	}
+
+	/* 单文件内置使用说明 */
+	function openHelp() {
+		var mask = document.getElementById('helpMask');
+		if (!mask) return;
+		mask.hidden = false;
+		var box = mask.querySelector('.helpbox');
+		if (box) box.scrollTop = 0;
+		var btn = document.getElementById('btnHelpClose');
+		if (btn && btn.focus) btn.focus();
+	}
+	function closeHelp() {
+		var mask = document.getElementById('helpMask');
+		if (mask) mask.hidden = true;
+	}
+	function helpIsOpen() {
+		var mask = document.getElementById('helpMask');
+		return !!mask && !mask.hidden;
+	}
+
 	function playUpdateInfo() {
 		var box = document.getElementById('playInfo');
 		if (!box) return;
@@ -1964,12 +2050,16 @@ var XQ = {};
 		var type = document.getElementById('playType').value;
 		var side = document.getElementById('playSide').value;
 		var lvl = parseInt(document.getElementById('playLevel').value, 10);
+		/* 残局以当前盘面开局，开局对弈以标准局面开局 */
+		var startFen = (type === 'opening') ? INITIAL_FEN : currentFen();
 		/*
 		 * 残局对弈先校验局面：缺将或将帅照面时 isInCheck 恒为 false，
 		 * 将死/困毙会失效，引擎也会在无效局面上随意走子。
 		 */
 		if (type !== 'opening') {
-			var v = CORE.validatePosition(APP.board);
+			var st;
+			try { st = FEN.parse(startFen); } catch (e) { st = null; }
+			var v = st ? CORE.validatePosition(st.board) : { level: 'error', messages: ['FEN 无法解析'] };
 			if (v.level === 'error') {
 				toast('当前盘面不合法（' + v.messages.join('；') + '），请修正后再开局', true);
 				return;
@@ -1995,13 +2085,9 @@ var XQ = {};
 		PLAY.moveCount = 0;
 		hideEndOverlay();
 
-		if (type === 'opening') {
-			/* 开局对弈：从标准初始局面开始 */
-			loadFen(INITIAL_FEN);
-		} else {
-			/* 残局对弈：以当前盘面开局 */
-			loadFen(currentFen());
-		}
+		/* 记住本局起始局面，终局面板「再来一局」据此重置，而不是从终局盘面继续 */
+		PLAY.startFen = (type === 'opening') ? INITIAL_FEN : startFen;
+		loadFen(PLAY.startFen);
 		/* 清除上一局遗留的提示箭头与标注 */
 		APP.arrows = [];
 		APP.marks = [];
@@ -2028,6 +2114,26 @@ var XQ = {};
 		document.getElementById('btnPlayStart').textContent = '开始对局';
 		document.getElementById('btnPlayStop').disabled = true;
 		playUpdateInfo();
+	}
+
+	/* 本局起始局面：终局面板重置用；尚未开局时回退到当前选择 */
+	function playStartFen() {
+		if (PLAY.startFen) return PLAY.startFen;
+		return PLAY.type === 'opening' ? INITIAL_FEN : currentFen();
+	}
+
+	/*
+	 * 终局面板「再来一局」：结束上一局并把棋盘恢复到此局起始局面。
+	 * 刻意不调用 startPlay —— 是否开始新局由用户点击「开始对局」决定。
+	 */
+	function resetToPlayStart() {
+		var fen = playStartFen();
+		stopPlay();
+		hideEndOverlay();
+		APP.arrows = [];
+		APP.marks = [];
+		APP.arrowStart = null;
+		loadFen(fen);
 	}
 
 	/*
@@ -2980,6 +3086,7 @@ var XQ = {};
 			var tag = e.target && e.target.tagName;
 			if (tag && /input|textarea|select/i.test(tag)) return;
 			if (e.target && e.target.isContentEditable) return;
+			if (helpIsOpen()) return;   /* 阅读说明时不触发棋盘快捷键 */
 			if (e.ctrlKey || e.metaKey) {
 				if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); e.shiftKey ? redo() : undo(); }
 				else if (e.key === 'y' || e.key === 'Y') { e.preventDefault(); redo(); }
@@ -2997,25 +3104,39 @@ var XQ = {};
 		};
 		/* 终局覆盖层操作 */
 		document.getElementById('btnEndAgain').onclick = function () {
-			hideEndOverlay();
-			/* 残局模式重开的是当前盘面；若该盘面本身已终局，重开后仍会很快结束，
-			   提前告知用户，免得以为按钮没生效 */
-			var terminal = PLAY.type === 'endgame' &&
-				CORE.generateMoves(APP.board, APP.turn).length === 0;
-			startPlay();
-			if (terminal) toast('当前盘面已无子可动，重开后将直接判定结果', true);
+			/* 先按本局起始局面判断，再重置棋盘；不自动开始新局 */
+			var start = null;
+			try { start = FEN.parse(playStartFen()); } catch (e) { start = null; }
+			var terminal = PLAY.type === 'endgame' && start &&
+				CORE.generateMoves(start.board, start.turn).length === 0;
+			resetToPlayStart();
+			if (terminal) toast('此起始局面已无子可动，开始后将直接判定结果', true);
+			else toast('已重置到本局起始局面，点击「开始对局」重新开局');
 		};
-		document.getElementById('btnEndView').onclick = hideEndOverlay;
+		document.getElementById('btnEndView').onclick = function () {
+			stopPlay();
+			hideEndOverlay();
+			toast('对局已结束，可查看棋盘与棋谱');
+		};
 		/* 点击遮罩空白处关闭 —— 终局后仍可自由切换模式、查看棋盘 */
 		document.getElementById('endMask').addEventListener('click', function (e) {
 			if (e.target === this) hideEndOverlay();
 		});
-		/* ESC 关闭终局覆盖层 */
+		/* ESC 优先关闭帮助，其次关闭终局覆盖层 */
 		document.addEventListener('keydown', function (e) {
-			if (e.key === 'Escape') hideEndOverlay();
+			if (e.key !== 'Escape') return;
+			if (helpIsOpen()) closeHelp();
+			else hideEndOverlay();
 		});
 		document.getElementById('btnPlayHint').onclick = playHint;
 		document.getElementById('btnPlayUndo').onclick = playUndo;
+
+		/* 帮助面板 */
+		document.getElementById('btnHelp').onclick = openHelp;
+		document.getElementById('btnHelpClose').onclick = closeHelp;
+		document.getElementById('helpMask').addEventListener('click', function (e) {
+			if (e.target === this) closeHelp();
+		});
 
 		document.getElementById('btnSelftest').onclick = function () {
 			var r = selfTest();
@@ -3534,6 +3655,8 @@ var XQ = {};
 	XQ.undoTargetIndex = undoTargetIndex;
 	XQ.playUndo = playUndo;
 	XQ.hideEndOverlay = hideEndOverlay;
+	XQ.openHelp = openHelp;
+	XQ.closeHelp = closeHelp;
 
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', init);
@@ -4613,6 +4736,152 @@ var XQ = {};
 		<div class="endacts">
 			<button class="btn pri" id="btnEndAgain">再来一局</button>
 			<button class="btn" id="btnEndView">查看棋盘</button>
+		</div>
+	</div>
+</div>
+
+<!-- 单文件内置使用说明 -->
+<div class="helpmask" id="helpMask" hidden>
+	<div class="helpbox" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+		<div class="helphead">
+			<h2 id="helpTitle">中国象棋摆谱器 · 使用说明</h2>
+			<button class="btn pri" id="btnHelpClose" title="关闭使用说明">关闭</button>
+		</div>
+		<div class="helpbody">
+			<div class="helpcard">
+				<b>这是一个单文件工具。</b>直接用浏览器打开 <code>xiangqi.html</code> 即可使用，无需安装、无需联网。
+				收藏和音效开关保存在浏览器本地；对弈引擎优先在后台线程运行，失败时自动回退到主线程。
+				顶栏的 <b>帮助</b> 可随时打开本说明。
+			</div>
+
+			<nav class="helptoc" aria-label="使用说明目录">
+				<a href="#h-overview">界面总览</a>
+				<a href="#h-setup">摆谱</a>
+				<a href="#h-move">走子与棋谱</a>
+				<a href="#h-fen">FEN 局面</a>
+				<a href="#h-mark">标注</a>
+				<a href="#h-fav">收藏</a>
+				<a href="#h-play">对弈</a>
+				<a href="#h-end">终局面板</a>
+				<a href="#h-test">规则自测</a>
+				<a href="#h-keys">快捷键与移动端</a>
+				<a href="#h-tips">注意事项</a>
+			</nav>
+
+			<h3 id="h-overview">1. 界面总览</h3>
+			<h4>顶栏</h4>
+			<ul>
+				<li><b>模式切换</b>：<code>摆谱</code> / <code>走子</code> / <code>对弈</code> / <code>标注</code>。切换模式会清除选中态；离开对弈模式会结束当前对局。</li>
+				<li><b>翻转棋盘</b>：旋转 180°，棋子文字仍保持正立，便于从对方视角看盘。</li>
+				<li><b>规则自测</b>：运行内置规则回归测试，结果显示在提示条、FEN 面板下方和浏览器控制台。</li>
+				<li><b>帮助</b>：打开本说明；再次点击或按 <code>Esc</code> 可关闭。</li>
+				<li><b>行棋指示</b>：显示当前轮到红方还是黑方；翻转后追加“已翻转”。</li>
+			</ul>
+			<h4>棋盘与状态提示</h4>
+			<ul>
+				<li>走子/对弈模式下，<b>点按</b>己方棋子选中，再点落点走子；也可<b>拖拽</b>棋子到目标点。</li>
+				<li>蓝圈＝已选中；绿点＝可走空点；红圈＝可吃子；橙色框/圆＝上一手（对弈模式不显示）；红圈＝被将军的将/帅。</li>
+				<li>棋盘下方状态条显示：局面是否合法、是否被将军、是否无子可动、当前手数，以及“局面已改动”提示。</li>
+			</ul>
+
+			<h3 id="h-setup">2. 摆谱</h3>
+			<ul>
+				<li>在右侧调色板选择红黑棋子（帅/将、仕/士、相/象、马、车、炮、兵/卒），点击棋盘交叉点放置；再次点击同一点的同种棋子可移除。</li>
+				<li><code>擦</code> 是橡皮：选中后点击格子清除该格棋子。</li>
+				<li><b>清空该格</b>：先点棋盘上目标格，再点按钮。<b>清空全盘</b>：移除全部棋子并从当前局面重新起算。<b>初始局面</b>：恢复标准开局。</li>
+				<li><b>经典残局</b>：下拉选择残局，<code>载入</code> 后在下方显示该局思路提示；内置马炮对士象、双车对车马、炮兵对马士、单车对单车、单兵对士象、炮马对马炮六局。</li>
+				<li>摆谱会改写当前局面并从该点重建历史，已有棋谱保留为研究记录。</li>
+			</ul>
+
+			<h3 id="h-move">3. 走子与棋谱</h3>
+			<ul>
+				<li><b>撤销 / 重做</b>：沿历史后退 / 前进。<b>上一步 / 下一步</b>：逐步浏览。<b>回到开局</b>：跳到本局起点。<b>换边</b>：切换当前行棋方并同步写回历史，避免浏览时被覆盖。</li>
+				<li>点击棋谱列表中的任一步，可直接跳转到该局面；当前步高亮显示。</li>
+				<li><b>复制棋谱</b>：复制中文着法文本。<b>复制棋谱+FEN</b>：导出含起始 FEN 的完整文本，便于分享。<b>清空棋谱</b>：保留当前盘面，清空走子历史。</li>
+				<li>走子遵循完整中国象棋规则（含蹩马腿、塞象眼、九宫、过河、将帅照面、送将检测等）；非法着法会在屏幕下方说明原因。</li>
+				<li>对弈进行中，撤销、重做、跳转、换边、清空/复制棋谱、应用 FEN 等按钮会被禁用，防止破坏对局状态。</li>
+			</ul>
+
+			<h3 id="h-fen">4. FEN 局面</h3>
+			<ul>
+				<li>上方只读框实时显示当前局面的 FEN；<b>复制当前 FEN</b> 可复制到剪贴板。</li>
+				<li>将 FEN 粘贴到文本框后点 <b>应用</b>，或点 <b>从剪贴板粘贴</b> 直接读取并应用。浏览器未授权剪贴板时会提示手动粘贴。</li>
+				<li>FEN 示例：<code>rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1</code>，其中 <code>w</code>/<code>b</code> 表示轮到红/黑走。</li>
+				<li>应用 FEN 会重置走子历史与当前选中状态；局面合法性仍在状态条中检查。</li>
+			</ul>
+
+			<h3 id="h-mark">5. 标注</h3>
+			<ul>
+				<li>选择 <code>圈</code>、<code>方框</code> 或 <code>箭头</code> 后点击棋盘添加标注；切换工具会自动进入标注模式。</li>
+				<li><b>箭头</b>：先点起点，再点终点；再次点击同一点可取消起点。实线箭头表示确定着法，求提示生成的蓝色虚线箭头表示引擎建议。</li>
+				<li><b>颜色</b>：用取色器指定新标注颜色。<b>删除该点标注</b>：先点棋盘上目标格，再点按钮删除该点标注。<b>清空标注</b>：删除全部圈、框和箭头。</li>
+				<li>标注会随收藏一同保存和载入。</li>
+			</ul>
+
+			<h3 id="h-fav">6. 收藏 · 本地棋谱库</h3>
+			<ul>
+				<li>填写名称（必填）和备注（可选），点 <b>保存当前局面</b>，将当前 FEN 与标注存入浏览器本地。</li>
+				<li>收藏列表中可 <b>载入</b>（同时恢复标注）、<b>重命名</b>、<b>复制 FEN</b>、<b>删除</b>。</li>
+				<li><b>导出 JSON</b> 下载备份文件；<b>导入 JSON</b> 选择此前导出的文件，条目会<b>追加</b>到现有收藏，FEN 非法的条目会被跳过，不会覆盖已有数据。</li>
+				<li>隐私模式或浏览器禁用本地存储时，收藏仅在当前页面有效，提示条会建议导出 JSON 备份。</li>
+			</ul>
+
+			<h3 id="h-play">7. 对弈 · 人机对战</h3>
+			<table class="helptable">
+				<tr><th>设置 / 按钮</th><th>作用</th></tr>
+				<tr><td>对局类型</td><td><b>残局对弈</b>以当前盘面开局（会先校验局面合法性）；<b>开局对弈</b>从标准初始局面开始。</td></tr>
+				<tr><td>我执子方</td><td>选择执红（先行）或执黑（后行）。执黑时引擎先走。</td></tr>
+				<tr><td>引擎难度</td><td>入门约 1 秒、进阶约 2.5 秒、高手约 5 秒、大师约 8 秒、宗师约 15 秒；等级越高思考越久。</td></tr>
+				<tr><td>开始对局 / 重新开局</td><td>按当前设置开始新局，并记住本局起始局面。对局中按钮变为“重新开局”。</td></tr>
+				<tr><td>结束</td><td>立即结束对局、取消引擎在途计算，按钮恢复为“开始对局”。</td></tr>
+				<tr><td>求提示</td><td>用最高强度计算建议着法，以蓝色虚线箭头标出，不实际落子。</td></tr>
+				<tr><td>悔棋</td><td>回退到最近一个“轮到你走”的节点，撤掉相应着法；引擎先行且你未落子时退回起点由引擎重走。终局后悔棋会自动收起覆盖层。</td></tr>
+				<tr><td>落子提示音</td><td>勾选后，仅在引擎（对方）落子后播放木质“嗒”声；开关状态本地保存。</td></tr>
+			</table>
+			<div class="helpcard">
+				<b>对局信息</b>显示当前轮到谁、引擎是否思考中、评估分、已走手数、搜索深度和节点数。
+				评估分以<b>红方视角</b>显示：正数红方占优、负数黑方占优；将军、禁止着法、无子可动等由状态条和对局信息同步提示。
+				对弈中你只能在轮到自己且引擎未思考时落子；引擎思考时棋盘显示进度光标。
+			</div>
+			<h4>终局判定</h4>
+			<ul>
+				<li><b>判负</b>：将死、困毙（无子可动）、单方长将或长捉（连续将军/追捉构成三次循环）等禁止着法。</li>
+				<li><b>判和</b>：双方均无取胜可能（仅剩将士象）、连续 60 回合（120 手）未吃子、双方均为禁止着法。</li>
+				<li>三次重复局面不自动判和，避免误判；摆谱产生的非法局面（缺将或照面）不据此判结果。</li>
+			</ul>
+
+			<h3 id="h-end">8. 终局面板</h3>
+			<div class="helpcard">
+				对局结束时弹出胜/败/和面板，说明原因。终局后仍可切换模式、翻看棋谱；面板只遮住中部，不拦截外围点击。
+				<table class="helptable">
+					<tr><th>按钮</th><th>行为</th></tr>
+					<tr><td><b>再来一局</b></td><td><b>自动结束上一局</b>，并把棋盘<b>重置到本局的起始局面</b>（残局＝本局开始时的盘面，开局＝标准初始局面）。<b>不会自动开始</b>，请再点击“开始对局”开启新局。</td></tr>
+					<tr><td><b>查看棋盘</b></td><td><b>自动结束上一局</b>并关闭面板，停留在当前终局盘面，可继续查看棋盘和棋谱。</td></tr>
+				</table>
+				点击面板外的空白处或按 <code>Esc</code> 只收起面板，不改变对局状态；若要继续研究请点“查看棋盘”，若要彻底结束请点“结束”。
+			</div>
+
+			<h3 id="h-test">9. 规则自测</h3>
+			<p>点击顶栏 <b>规则自测</b>，会批量检查走法生成、将帅照面、送将、将死/困毙、长将长捉、60 回合和棋、FEN 读写等内置断言。通过数显示在提示条与 FEN 面板下方，明细同时输出到浏览器控制台。</p>
+
+			<h3 id="h-keys">10. 快捷键与移动端</h3>
+			<table class="helptable">
+				<tr><th>按键</th><th>作用</th></tr>
+				<tr><td><code>Ctrl/⌘ + Z</code></td><td>撤销一步</td></tr>
+				<tr><td><code>Ctrl/⌘ + Y</code> / <code>Ctrl/⌘ + Shift + Z</code></td><td>重做一步</td></tr>
+				<tr><td><code>←</code> / <code>→</code></td><td>上一步 / 下一步</td></tr>
+				<tr><td><code>F</code></td><td>翻转棋盘</td></tr>
+				<tr><td><code>Esc</code></td><td>关闭弹窗（优先关闭帮助，其次关闭终局面板）</td></tr>
+			</table>
+			<p>窄屏下模式切换、调色板等面板保持纵向排列，屏幕底部出现固定快捷条：<b>撤销 / 重做 / 上一步 / 下一步 / 翻转</b>；提示条会上移避免被遮挡。</p>
+
+			<h3 id="h-tips">11. 注意事项</h3>
+			<ul>
+				<li>首次点击页面时才会解锁音频，这是浏览器的自动播放策略要求；静音时不会创建音频上下文。</li>
+				<li>以 <code>file://</code> 方式打开时，复制功能使用兼容模式；若剪贴板读取被拒绝，请手动粘贴到文本框。</li>
+				<li>切换模式会结束进行中的对局，避免引擎结果落到其他模式改动棋盘。</li>
+				<li>所有研究数据仅保存在本机浏览器，不会上传；重要棋谱请定期导出 JSON 备份。</li>
+			</ul>
 		</div>
 	</div>
 </div>
