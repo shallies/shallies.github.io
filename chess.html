@@ -146,12 +146,14 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 .movelist li .blk { color: #cfcfcf; }
 .movelist li.cur { background: rgba(169,121,63,.45); }
 
-/* ===== 收藏 ===== */
-.favlist { display: flex; flex-direction: column; gap: 5px; max-height: 260px; overflow: auto; }
-.favitem { background: rgba(0,0,0,.2); border: 1px solid rgba(255,255,255,.1); border-radius: 7px; padding: 6px 8px; }
-.favitem .ft { font-size: 13px; color: #f0dcb4; word-break: break-all; }
-.favitem .fm { font-size: 11px; color: #a9977a; margin: 2px 0 5px; word-break: break-all; }
-.favitem .fr { display: flex; gap: 4px; flex-wrap: wrap; }
+/* ===== 收藏（下拉列表） ===== */
+.favlist { display: flex; flex-direction: column; gap: 6px; }
+.favlist select { width: 100%; }
+.favdetail { background: rgba(0,0,0,.2); border: 1px solid rgba(255,255,255,.1); border-radius: 7px; padding: 6px 8px; }
+.favdetail .ft { font-size: 13px; color: #f0dcb4; word-break: break-all; }
+.favdetail .fm { font-size: 11px; color: #a9977a; margin: 2px 0 0; word-break: break-all; }
+.favdetail .fm:last-child { margin-bottom: 0; }
+.favlist .fr { display: flex; gap: 4px; flex-wrap: wrap; }
 
 /* ===== 提示条 ===== */
 #toast {
@@ -370,10 +372,9 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<div class="lbl">引擎难度</div>
 				<select id="playLevel">
 					<option value="1">入门 · 约 1 秒</option>
-					<option value="2" selected>进阶 · 约 2.5 秒</option>
-					<option value="3">高手 · 约 5 秒</option>
+					<option value="2">进阶 · 约 2.5 秒</option>
+					<option value="3" selected>高手 · 约 5 秒</option>
 					<option value="4">大师 · 约 8 秒</option>
-					<option value="5">宗师 · 约 15 秒</option>
 				</select>
 				<div class="row" style="margin-top:9px">
 					<button class="btn mini pri" id="btnPlayStart">开始对局</button>
@@ -385,7 +386,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 					<label class="sw"><input type="checkbox" id="playSound" checked>落子提示音</label>
 				</div>
 				<div class="playinfo" id="playInfo">未开始对局</div>
-				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师/宗师思考较久，请耐心等待。提示音仅在对方着子后播放。</p>
+				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师思考较久，请耐心等待。提示音仅在对方着子后播放。</p>
 			</div>
 
 			<div class="panel" id="panelSetup">
@@ -462,7 +463,11 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<div class="row" style="margin-top:6px">
 					<button class="btn mini pri" id="btnSaveFav">保存当前局面</button>
 				</div>
-				<div class="favlist" id="favList" style="margin-top:8px"></div>
+				<div class="favlist" id="favList" style="margin-top:8px">
+					<select id="favSel" aria-label="收藏棋谱列表"></select>
+					<div class="favdetail" id="favDetail"></div>
+					<div class="fr" id="favActs"></div>
+				</div>
 				<div class="row" style="margin-top:8px">
 					<button class="btn mini" id="btnExportFav">导出 JSON</button>
 					<button class="btn mini" id="btnImportFav">导入 JSON</button>
@@ -811,20 +816,19 @@ var XQ = {};
 		return { level: level, messages: msgs };
 	};
 
-	/* ===== 模块 1.5：长将/长捉判定 PERP =====
+	/* ===== 模块 1.5：长将/长捉判定 PERP（象棋竞赛规则 2020 版） =====
 	 *
-	 * 中国象棋亚洲规则中，长将（连续将军且对方只能应将）与
-	 * 长捉（连续追捉同一枚子且对方无法摆脱）均属禁止着法，
-	 * 构成重复局面时由发起重复的一方判负。
+	 * 长将（连续将军）、长捉（连续追捉一子或数子）、一将一捉等循环
+	 * 重复的攻击性着法属"禁止着法"（24.13）；闲、兑、献、拦、跟等
+	 * 为"允许着法"（24.14）。
 	 *
 	 * 判定思路：
-	 *   1) 对每个历史局面取签名（棋盘 + 行棋方），行棋方必须计入，
-	 *      否则同一棋盘但轮次不同的局面会被误判为重复；
-	 *   2) 同一签名出现 3 次即确认循环成立；
-	 *   3) 判定循环性质与发起方：
-	 *        - 循环中发起方每一步都是将军 → 长将
-	 *        - 循环中发起方每一步都攻击对方同一枚子 → 长捉
-	 *      无法归入上述两类时（如双方互相牵制、正常重复）不判负。
+	 *   1) 对每个历史局面取签名（棋盘 + 行棋方），行棋方必须计入；
+	 *   2) 同一签名出现 3 次即确认循环成立（24.9~24.11）；
+	 *   3) 从首次重复局面之后那手起，逐手按 24.4「从重」标注将/捉/闲；
+	 *   4) 一方每手皆为打 → 禁止着法；单方长将立即判负（25.1），
+	 *      一方禁止一方允许由犯禁方变着（25.3 / 26.9.1），
+	 *      双方均禁止（除单方长将外）不变作和（26.9.4）。
 	 */
 	var PERP = {};
 
@@ -864,15 +868,15 @@ var XQ = {};
 	};
 
 	/*
-	 * 是否构成规则意义上的"被捉子"：
-	 * 只针对有子力价值的无根子；将帅不算捉（攻击将帅是将军），
-	 * 士象按闲处理，未过河兵卒不算得子（26.7）。
+	 * 是否构成规则意义上的"被捉子"（规则 25.3、26.7、29.3）：
+	 * 车、马、炮、士、象、过河兵卒均算子力；将帅不算子力（攻击将帅是将军），
+	 * 未过河兵卒不算得子；有真根的子为"有根子"，不构成捉。
 	 */
 	PERP.isChaseVictim = function (board, sq, bySide, attackerSq) {
 		var p = board[sq];
 		if (!p) return false;
 		var t = typeOf(p);
-		if (t === 'K' || t === 'A' || t === 'B') return false;
+		if (t === 'K') return false;
 		if (t === 'P' && !crossedRiver(p, Math.floor(sq / COLS))) return false;
 		if (PERP.hasRealRoot(board, sq, colorOf(p), attackerSq)) return false;
 		return true;
@@ -880,23 +884,51 @@ var XQ = {};
 
 	/*
 	 * 这一手是否新产生"捉"（规则 29.2：捉产生于刚走的这着棋）。
-	 * 只认"所走动子"直接攻击到的目标，不把其他子原有的攻击算作新捉。
-	 * 规则 26.1：帅（将）、兵（卒）本身允许长捉，直接返回 -1。
+	 * 规则 26.1：帅（将）、兵（卒）"本身"允许长捉，其直接攻击按闲；
+	 * 但 26.1.1：走动帅(将)、兵(卒)后，与其他子配合产生"捉"或使其他子
+	 * 产生新的"捉"，仍按"捉"处理。
 	 */
 	PERP.chaseTargetId = function (boardBefore, from, to, turn, idAt) {
 		var moved = boardBefore[from];
 		if (!moved) return -1;
-		var t = typeOf(moved);
-		if (t === 'K' || t === 'P') return -1;
+		var mt = typeOf(moved);
 		var b = boardBefore.slice();
 		CORE.makeMove(b, from, to);
-		var tgts = CORE.pseudoTargets(b, to), i, ch, id;
-		for (i = 0; i < tgts.length; i++) {
-			ch = b[tgts[i]];
-			if (!ch || colorOf(ch) === turn) continue;
-			if (!PERP.isChaseVictim(b, tgts[i], turn, to)) continue;
-			id = idAt[tgts[i]];
-			if (id) return id;
+		var i, k, ch, id, tgts;
+
+		/* 非帅将/兵卒的走动子：其直接攻击到的无根有子力敌子 */
+		if (mt !== 'K' && mt !== 'P') {
+			tgts = CORE.pseudoTargets(b, to);
+			for (i = 0; i < tgts.length; i++) {
+				ch = b[tgts[i]];
+				if (!ch || colorOf(ch) === turn) continue;
+				if (!PERP.isChaseVictim(b, tgts[i], turn, to)) continue;
+				id = idAt[tgts[i]];
+				if (id) return id;
+			}
+		}
+
+		/*
+		 * 26.1.1：走动帅(将)、兵(卒)后，检查其他己方子是否"新产生"了对
+		 * 无根敌子的捉（走子前并不攻击该目标格，走子后才具备攻击）。
+		 */
+		if (mt === 'K' || mt === 'P') {
+			for (i = 0; i < SIZE; i++) {
+				var p = b[i];
+				if (!p || colorOf(p) !== turn || i === to) continue;
+				var bt = typeOf(p);
+				if (bt === 'K' || bt === 'P') continue;
+				var before = CORE.pseudoTargets(boardBefore, i);
+				tgts = CORE.pseudoTargets(b, i);
+				for (k = 0; k < tgts.length; k++) {
+					var sq = tgts[k];
+					if (!b[sq] || colorOf(b[sq]) === turn) continue;
+					if (before.indexOf(sq) >= 0) continue;   /* 走子前已能攻击，非新捉 */
+					if (!PERP.isChaseVictim(b, sq, turn, i)) continue;
+					id = idAt[sq];
+					if (id) return id;
+				}
+			}
 		}
 		return -1;
 	};
@@ -918,24 +950,25 @@ var XQ = {};
 		 * 规则 24.9~24.11：长将/长捉须"形成循环达三次"。
 		 * 因此同一签名（棋盘 + 行棋方）至少出现 3 次才进入判定。
 		 *
-		 * 分析区间取"首次重复局面之前那一手"到"产生末次重复局面的那一手"：
-		 * 这样每一次重复对应的攻击着法都被计入，第三次一出现即可判负。
+		 * 循环起点取该局面首次出现的节点，循环着法从其下一手起算，
+		 * 直到产生第 3 次（及以后）重复局面的那一手，避免把循环前的着法误计入。
 		 * 只在签名首次出现处处理一次，避免重复扫描同一循环。
 		 */
 		for (i = 0; i < n; i++) {
 			var occ = [];
 			for (j = i; j < n; j++) if (sigs[j] === sigs[i]) occ.push(j);
 			if (occ.length < 3 || i !== occ[0]) continue;
-			var mBegin = Math.max(1, occ[0] - 1);
 			/*
-			 * 第三次局面是由 occ[last] 这一手"产生"的，必须计入区间；
-			 * 旧代码取 occ[last]-1，会漏掉产生第三次局面的攻击着，
-			 * 结果要等局面出现四次才判负，晚于规则规定的三次。
+			 * 循环起点是首次出现该局面的节点 occ[0]，循环着法从 occ[0]+1 起；
+			 * 取产生第 3 次（及以后）重复局面的那一手为止。
+			 * 旧实现 mBegin=occ[0]-1 会把"进入循环之前"的一手也算进循环，
+			 * 导致循环前的闲着/打乱统计而产生误判。
 			 */
-			var mEnd = occ[occ.length - 1];
-			if (mEnd - mBegin + 1 < 3) continue;
-			var res = PERP.analyzeCycle(hist, mBegin - 1, mEnd);
-			if (res) return res;
+			var start = occ[0];
+			for (j = 2; j < occ.length; j++) {
+				var res = PERP.analyzeCycle(hist, start, occ[j]);
+				if (res) return res;
+			}
 		}
 		return null;
 	};
@@ -978,8 +1011,13 @@ var XQ = {};
 			if (!mv.captured) {
 				var st = stats[turn];
 				st.steps++;
+				/*
+				 * 规则 24.4 从重裁处：一着若既将军又捉子，按"将"计。
+				 * 旧实现 checks、chases 各 +1 而 steps 只 +1，使
+				 * checks+chases>steps，导致"一将一捉"被漏判。
+				 */
 				if (PERP.isCheckMove(hist[i - 1].board, turn, mv.from, mv.to)) st.checks++;
-				if (PERP.chaseTargetId(hist[i - 1].board, mv.from, mv.to, turn, idAt) >= 0) st.chases++;
+				else if (PERP.chaseTargetId(hist[i - 1].board, mv.from, mv.to, turn, idAt) >= 0) st.chases++;
 			}
 
 			/* 同步身份位置：若此手吃子，清除被吃子的身份 */
@@ -994,36 +1032,29 @@ var XQ = {};
 		function forbiddenKind(st) {
 			/* 同一局面出现三次时，发起方在两个完整循环里各走一手，共 2 手 */
 			if (st.steps < 2) return null;
+			/* 只要有一手既非将也非捉（闲着），即属允许着法（24.14） */
+			if (st.checks + st.chases < st.steps) return null;
 			if (st.checks === st.steps) return 'check';        /* 长将 */
 			if (st.chases === st.steps) return 'chase';        /* 长捉一子或数子 */
-			/* 一将一捉、数将一捉等亦属禁止着法（24.13） */
-			if (st.checks + st.chases === st.steps && st.checks > 0 && st.chases > 0) return 'mix';
-			return null;
+			return 'mix';                                      /* 一将一捉等（24.13） */
 		}
 		var fr = forbiddenKind(stats.r), fb = forbiddenKind(stats.b);
 		if (!fr && !fb) return null;
 
-		/* 25.1：单方面长将，长将方不变作负；双方同时长将属双方均犯例，按 25.4 判和 */
+		/* 25.1：任何情况下均不允许单方面长将，长将方立即判负（优先于 26.9.4 判和） */
+		if (fr === 'check' && fb !== 'check') return { type: 'check', side: 'r', steps: stats.r.checks };
+		if (fb === 'check' && fr !== 'check') return { type: 'check', side: 'b', steps: stats.b.checks };
+		/* 双方均为长将：双方均犯例，按 25.4 判和 */
 		if (fr === 'check' && fb === 'check') {
 			return { type: 'draw', reason: '双方均为长将（禁止着法）' };
 		}
-		if (fr === 'check' || fb === 'check') {
-			var cs = fr === 'check' ? 'r' : 'b';
-			return { type: 'check', side: cs, steps: stats[cs].checks };
-		}
-		/* 25.4 / 26.9.4：双方均为禁止着法（且非单方长将），不变作和 */
-		if (fr && fb) {
-			return { type: 'draw', reason: '双方均为禁止着法（' +
-				(fr === 'chase' ? '长捉' : '一将一捉') + '对' +
-				(fb === 'chase' ? '长捉' : '一将一捉') + '）' };
-		}
-		/* 25.3：一方禁止、另一方允许，由犯例方变着，不变作负 */
-		var side = fr ? 'r' : 'b';
-		return {
-			type: fr || fb,
-			side: side,
-			steps: stats[side].chases
-		};
+		/* 25.3 / 26.9.1：一方禁止、另一方允许，长捉车/长捉无根子等须变着，不变作负 */
+		if (fr && !fb) return { type: fr, side: 'r', steps: stats.r.chases || stats.r.checks };
+		if (fb && !fr) return { type: fb, side: 'b', steps: stats.b.chases || stats.b.checks };
+		/* 26.9.4：其余双方均为禁止着法（双方长捉/一将一捉），不变作和 */
+		return { type: 'draw', reason: '双方均为禁止着法（' +
+			(fr === 'chase' ? '长捉' : '一将一捉') + '对' +
+			(fb === 'chase' ? '长捉' : '一将一捉') + '）' };
 	};
 
 	/* ===== 模块 2：FEN 读写 ===== */
@@ -1738,9 +1769,9 @@ var XQ = {};
 			checkGameOver();
 			if (PLAY.over) { playUpdateInfo(); renderAll(); return true; }
 		}
-		/* 对弈中：用户走子后由引擎应对 */
+		/* 对弈中：用户走子后由引擎应对（统一走调度入口，便于取消与去重） */
 		if (APP.mode === 'play' && PLAY.active && !PLAY.over && APP.turn === PLAY.engineSide) {
-			setTimeout(engineMove, 250);
+			scheduleEngineMove();
 		}
 		return true;
 	}
@@ -1852,11 +1883,15 @@ var XQ = {};
 		active: false,        /* 是否处于对弈中 */
 		mySide: 'r',          /* 我执子方 */
 		engineSide: 'b',
-		level: 2,             /* 1 入门 2 进阶 3 高手 4 大师 5 宗师 */
+		level: 3,             /* 1 入门 2 进阶 3 高手 4 大师（默认高手） */
 		type: 'endgame',      /* endgame 残局 / opening 开局 */
 		thinking: false,      /* 引擎思考中 */
 		job: null,            /* 当前任务类型：'move' 走棋 / 'hint' 提示 */
 		pendingMove: false,   /* 有待执行的引擎走棋（提示结束后补走） */
+		engineTimer: null,    /* 延时触发引擎走棋的定时器句柄，重开局/结束须清理 */
+		watchdog: null,       /* 引擎超时看门狗，防止 Worker 无回包导致永久卡住 */
+		watchFails: 0,        /* 连续超时次数，超限则判定引擎故障 */
+		jobSeq: 0,            /* 任务序号：结束/重开局自增，令在途回调失效 */
 		over: false,          /* 对局结束 */
 		startFen: '',         /* 本局起始局面：供终局面板重置使用 */
 		result: '',           /* 结束原因 */
@@ -1869,16 +1904,14 @@ var XQ = {};
 	/*
 	 * 难度 → 搜索深度、时限（毫秒）、随机容差（分差，越大引擎越弱、棋路越多样）
 	 * 深度与时限按引擎实测能力设定：
-	 *   1 秒≈5 层，2.5 秒≈6 层，5 秒≈6~7 层；
-	 *   8 秒≈残局 9 层，15 秒供复杂中局多搜节点（开局因子力多，仍约 6 层）。
-	 * 4/5 级 rand 为 0，保证高难度下每次都取最强着法。
+	 *   1 秒≈5 层，2.5 秒≈6 层，5 秒≈6~7 层，8 秒≈残局 9 层。
+	 * 3/4 级 rand 为 0，保证高难度下每次都取最强着法。
 	 */
 	var LEVEL_CFG = {
 		1: { depth: 5, ms: 1000, rand: 90 },
 		2: { depth: 6, ms: 2500, rand: 30 },
 		3: { depth: 7, ms: 5000, rand: 0 },
-		4: { depth: 9, ms: 8000, rand: 0 },
-		5: { depth: 12, ms: 15000, rand: 0 }
+		4: { depth: 9, ms: 8000, rand: 0 }
 	};
 
 	/* 显示终局覆盖层：醒目提示胜/败/和 */
@@ -1928,14 +1961,25 @@ var XQ = {};
 	function playUpdateInfo() {
 		var box = document.getElementById('playInfo');
 		if (!box) return;
+		/* 对弈开始/结束时同步收藏下拉中"载入"按钮的禁用状态 */
+		var favActs = document.getElementById('favActs');
+		var loadBtn = favActs && favActs.querySelector('button[data-act="load"]');
+		if (loadBtn) loadBtn.disabled = playInProgress();
 		if (!PLAY.active) {
 			box.innerHTML = '未开始对局';
 			return;
 		}
+		/* 只要轮到引擎且未终局，就显示思考中（含 250ms 调度间隙），避免空档期误导 */
+		var waitingEngine = !PLAY.over && APP.turn === PLAY.engineSide;
+		var boardEl = document.getElementById('board');
+		if (boardEl) {
+			if (waitingEngine) boardEl.classList.add('thinking');
+			else boardEl.classList.remove('thinking');
+		}
 		var html = '';
 		if (PLAY.over) {
 			html += '<span class="pk">对局结束</span><br>' + PLAY.result;
-		} else if (PLAY.thinking) {
+		} else if (PLAY.thinking || waitingEngine) {
 			html += '<span class="thinking">● 引擎思考中…</span>';
 		} else {
 			html += '<span class="pk">' + (APP.turn === 'r' ? '红方' : '黑方') + '走棋</span>' +
@@ -2076,6 +2120,7 @@ var XQ = {};
 		PLAY.thinking = false;
 		PLAY.job = null;
 		PLAY.pendingMove = false;
+		PLAY.watchFails = 0;
 		PLAY.result = '';
 		PLAY.endKind = '';
 		PLAY.endTitle = '';
@@ -2100,6 +2145,23 @@ var XQ = {};
 		/* 若轮到引擎走，由 setMode('play') 统一触发，避免重复启动 */
 	}
 
+	/* 清理延时触发引擎走棋的定时器，返回是否确实取消了排队任务 */
+	function cancelEngineTimer() {
+		if (PLAY.engineTimer !== null) {
+			clearTimeout(PLAY.engineTimer);
+			PLAY.engineTimer = null;
+			return true;
+		}
+		return false;
+	}
+	/* 清理引擎超时看门狗 */
+	function clearEngineWatchdog() {
+		if (PLAY.watchdog !== null) {
+			clearTimeout(PLAY.watchdog);
+			PLAY.watchdog = null;
+		}
+	}
+
 	/* 结束对局 */
 	function stopPlay() {
 		PLAY.active = false;
@@ -2107,6 +2169,9 @@ var XQ = {};
 		PLAY.job = null;
 		PLAY.pendingMove = false;
 		PLAY.over = false;
+		PLAY.jobSeq++;
+		cancelEngineTimer();
+		clearEngineWatchdog();
 		/* 取消在途的引擎请求，令其回调失效 */
 		ENGINE.cancel();
 		var boardEl = document.getElementById('board');
@@ -2147,12 +2212,19 @@ var XQ = {};
 	 */
 	function engineJob(job, cfg, onDone) {
 		if (PLAY.thinking) {
-			/* 已有任务在跑：走棋任务排队，提示任务直接放弃 */
+			/*
+			 * 已有任务在跑（走棋或提示）：走棋任务一律排队，
+			 * 无论当前任务是 move 还是 hint，完成后都会补走，防止引擎永久停摆。
+			 */
 			if (job === 'move') PLAY.pendingMove = true;
 			return;
 		}
+		/* 真正启动新任务：取消此前排队的走棋定时器，并记住需补走，避免与任务通道竞争 */
+		if (cancelEngineTimer()) PLAY.pendingMove = true;
+		var mySeq = ++PLAY.jobSeq;
 		var fen = currentFen();
 		var startFen = fen;
+		var boardEl = document.getElementById('board');
 		/*
 		 * 收集历史局面的 FEN 传给引擎，供其禁止长将/长捉：
 		 * 引擎若走出会回到历史局面的着法，即形成重复，属禁止着法。
@@ -2164,35 +2236,66 @@ var XQ = {};
 		PLAY.thinking = true;
 		PLAY.job = job;
 		playUpdateInfo();
-		var boardEl = document.getElementById('board');
-		if (boardEl) boardEl.classList.add('thinking');
 
-		ENGINE.think(fen, cfg.depth, cfg.ms, job === 'move' ? cfg.rand : 0, repFens).then(function (res) {
+		/* 超时看门狗：Worker 若无回包，强制作废请求并重建 Worker，避免永久"思考中" */
+		clearEngineWatchdog();
+		PLAY.watchdog = setTimeout(function () {
+			PLAY.watchdog = null;
+			if (mySeq !== PLAY.jobSeq || !PLAY.thinking) return;
+			PLAY.watchFails++;
+			if (ENGINE.worker) {
+				try { ENGINE.worker.terminate(); } catch (e) { /* 忽略 */ }
+				ENGINE.worker = null;
+				ENGINE.ready = false;
+			}
+			ENGINE.cancel();
+			ENGINE.init();   /* 重建 Worker，防止旧 Worker 卡死使后续请求排队 */
+			/* 主动收尾并令旧 Promise 回调失效，不依赖卡住的请求 settle */
+			PLAY.jobSeq++;
 			PLAY.thinking = false;
 			PLAY.job = null;
-			if (boardEl) boardEl.classList.remove('thinking');
+			if (PLAY.watchFails >= 3) {
+				PLAY.over = true;
+				PLAY.result = '引擎长时间无响应，对局中止，请降低难度或重试。';
+				playUpdateInfo();
+				renderAll();
+			} else {
+				scheduleEngineMove();   /* 重试一次 */
+			}
+		}, (cfg.ms || 2000) + 6000);
+
+		ENGINE.think(fen, cfg.depth, cfg.ms, job === 'move' ? cfg.rand : 0, repFens).then(function (res) {
+			if (mySeq !== PLAY.jobSeq) return;   /* 已被结束/重开局作废的旧回调 */
+			clearEngineWatchdog();
+			PLAY.thinking = false;
+			PLAY.job = null;
 			/* 已被取消或局面已改动，丢弃本次结果 */
 			if (res && res.cancelled) {
 				playUpdateInfo();
-				if (job === 'move') scheduleEngineMove();
+				/* 仍激活且轮到引擎时补走（如重开局引擎先行） */
+				scheduleEngineMove();
 				return;
 			}
 			if (!PLAY.active || currentFen() !== startFen) {
 				playUpdateInfo();
-				if (job === 'move') scheduleEngineMove();
+				scheduleEngineMove();
 				return;
 			}
 			onDone(res);
-			/* 若期间有排队走棋任务，继续执行 */
-			if (job === 'move' && PLAY.pendingMove) {
-				PLAY.pendingMove = false;
-				scheduleEngineMove();
-			}
+			/*
+			 * 任意任务（含提示、取消）完成后，只要期间排过走棋任务就补走；
+			 * 旧代码仅在 job==='move' 时消费，提示结束时排队走棋会永久丢失。
+			 */
+			var needMove = PLAY.pendingMove;
+			PLAY.pendingMove = false;
+			if (needMove) scheduleEngineMove();
+			else playUpdateInfo();
 		}, function (err) {
+			if (mySeq !== PLAY.jobSeq) return;
+			clearEngineWatchdog();
 			/* 引擎异常必须收尾，否则界面会永久停在"思考中" */
 			PLAY.thinking = false;
 			PLAY.job = null;
-			if (boardEl) boardEl.classList.remove('thinking');
 			PLAY.over = true;
 			PLAY.result = '引擎出错：' + (err && err.message ? err.message : '未知错误');
 			playUpdateInfo();
@@ -2200,13 +2303,17 @@ var XQ = {};
 		});
 	}
 
-	/* 延时触发引擎走棋（留出界面刷新时间） */
+	/* 延时触发引擎走棋（留出界面刷新时间）；统一保存句柄，避免重复排程与残留 */
 	function scheduleEngineMove() {
 		if (!PLAY.active || PLAY.over) return;
 		if (APP.turn !== PLAY.engineSide) return;
-		setTimeout(function () {
-			if (!PLAY.active || PLAY.over) return;
-			if (APP.turn !== PLAY.engineSide) return;
+		if (PLAY.thinking) { PLAY.pendingMove = true; return; }
+		if (PLAY.engineTimer !== null) return;   /* 已有排队，不重复启动 */
+		playUpdateInfo();   /* 排队间隙即显示"引擎思考中…" */
+		PLAY.engineTimer = setTimeout(function () {
+			PLAY.engineTimer = null;
+			if (!PLAY.active || PLAY.over) { playUpdateInfo(); return; }
+			if (APP.turn !== PLAY.engineSide) { playUpdateInfo(); return; }
 			engineMove();
 		}, 250);
 	}
@@ -2558,36 +2665,71 @@ var XQ = {};
 		return ok;
 	};
 
-	/* 收藏列表渲染 */
+	/* 收藏列表渲染：下拉选择 + 选中项详情与操作按钮 */
+	var favSelId = null;   /* 当前下拉选中的收藏 id */
 	function renderFavList() {
-		var box = document.getElementById('favList');
-		if (!box) return;
+		var sel = document.getElementById('favSel');
+		var detail = document.getElementById('favDetail');
+		var acts = document.getElementById('favActs');
+		if (!sel || !detail || !acts) return;
 		var items = STORE.loadItems();
 		if (!items.length) {
-			box.innerHTML = '<div style="color:#8a7a60;font-size:12px;padding:4px">尚无收藏，保存当前局面后在此列出</div>';
+			favSelId = null;
+			sel.innerHTML = '<option value="">尚无收藏</option>';
+			sel.disabled = true;
+			detail.innerHTML = '<div class="fm" style="color:#8a7a60">尚无收藏，保存当前局面后在此列出</div>';
+			acts.innerHTML = '';
 			return;
 		}
-		var html = '', i, it, d;
+		sel.disabled = false;
+		/* 保留原选中项；若已被删除则回退到第一条 */
+		var keep = null, i;
 		for (i = 0; i < items.length; i++) {
-			it = items[i];
-			d = new Date(it.updatedAt);
-			html += '<div class="favitem">' +
-				'<div class="ft">' + escapeHtml(it.name) + '</div>' +
-				'<div class="fm">' + escapeHtml(it.fen) + '</div>' +
-				'<div class="fm">' + d.toLocaleString('zh-CN') + (it.notes ? ' · ' + escapeHtml(it.notes) : '') + '</div>' +
-				'<div class="fr">' +
-				'<button class="btn mini pri" data-act="load" data-id="' + it.id + '">载入</button>' +
-				'<button class="btn mini" data-act="rename" data-id="' + it.id + '">重命名</button>' +
-				'<button class="btn mini" data-act="copy" data-id="' + it.id + '">复制 FEN</button>' +
-				'<button class="btn mini" data-act="del" data-id="' + it.id + '">删除</button>' +
-				'</div></div>';
+			if (items[i].id === favSelId) { keep = favSelId; break; }
 		}
-		box.innerHTML = html;
+		if (!keep) keep = items[0].id;
+		favSelId = keep;
+		var html = '';
+		for (i = 0; i < items.length; i++) {
+			html += '<option value="' + escapeHtml(items[i].id) + '"' +
+				(items[i].id === keep ? ' selected' : '') + '>' +
+				escapeHtml((i + 1) + '. ' + items[i].name) + '</option>';
+		}
+		sel.innerHTML = html;
+		renderFavDetail();
+	}
+	/* 取出当前选中的收藏条目 */
+	function currentFavItem() {
+		var items = STORE.loadItems(), i;
+		for (i = 0; i < items.length; i++) if (items[i].id === favSelId) return items[i];
+		return items.length ? items[0] : null;
+	}
+	/* 渲染选中项详情与操作按钮 */
+	function renderFavDetail() {
+		var sel = document.getElementById('favSel');
+		var detail = document.getElementById('favDetail');
+		var acts = document.getElementById('favActs');
+		if (!sel || !detail || !acts) return;
+		if (sel.value) favSelId = sel.value;
+		var it = currentFavItem();
+		if (!it) {
+			detail.innerHTML = '<div class="fm" style="color:#8a7a60">尚无收藏，保存当前局面后在此列出</div>';
+			acts.innerHTML = '';
+			return;
+		}
+		favSelId = it.id;
+		var d = new Date(it.updatedAt);
+		detail.innerHTML = '<div class="ft">' + escapeHtml(it.name) + '</div>' +
+			'<div class="fm">' + escapeHtml(it.fen) + '</div>' +
+			'<div class="fm">' + d.toLocaleString('zh-CN') + (it.notes ? ' · ' + escapeHtml(it.notes) : '') + '</div>';
+		var id = escapeHtml(it.id);
 		/* 对弈进行中禁止载入收藏局面，避免中途换盘破坏对局 */
-		if (playInProgress()) {
-			var loads = box.querySelectorAll('button[data-act="load"]'), k;
-			for (k = 0; k < loads.length; k++) loads[k].disabled = true;
-		}
+		var loadDis = playInProgress() ? ' disabled' : '';
+		acts.innerHTML =
+			'<button class="btn mini pri" data-act="load" data-id="' + id + '"' + loadDis + '>载入</button>' +
+			'<button class="btn mini" data-act="rename" data-id="' + id + '">重命名</button>' +
+			'<button class="btn mini" data-act="copy" data-id="' + id + '">复制 FEN</button>' +
+			'<button class="btn mini" data-act="del" data-id="' + id + '">删除</button>';
 	}
 	function escapeHtml(s) {
 		return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -2824,7 +2966,7 @@ var XQ = {};
 		}
 		/* 切到对弈模式且轮到引擎走时，启动引擎 */
 		if (mode === 'play' && PLAY.active && !PLAY.over && APP.turn === PLAY.engineSide) {
-			setTimeout(engineMove, 250);
+			scheduleEngineMove();
 		}
 	}
 
@@ -3018,9 +3160,14 @@ var XQ = {};
 			});
 			document.getElementById('favName').value = '';
 			document.getElementById('favNotes').value = '';
+			favSelId = it.id;
 			renderFavList();
 			toast(storageOK ? '已保存到本地棋谱库' : '已保存（本次仅在内存中，请导出 JSON 备份）');
 		};
+		document.getElementById('favSel').addEventListener('change', function () {
+			favSelId = this.value;
+			renderFavDetail();
+		});
 		document.getElementById('favList').addEventListener('click', function (e) {
 			var b = e.target.closest ? e.target.closest('button[data-act]') : null;
 			if (!b) return;
@@ -3577,6 +3724,72 @@ var XQ = {};
 			PERP.detect = orig;
 			return !!res && res.kind === 'draw' && /和棋/.test(res.reason);
 		});
+
+		/* ===== 2020 版规则重点修正回归 ===== */
+		t('长捉无根象判负（25.3 士象算子力）', function () {
+			var fen = '4k4/9/4b4/9/4R4/9/9/9/9/5K3 w - - 0 1';
+			var mv = [
+				[[4, 4], [3, 4]], [[0, 4], [0, 3]],
+				[[3, 4], [4, 4]], [[0, 3], [0, 4]],
+				[[4, 4], [3, 4]], [[0, 4], [0, 3]],
+				[[3, 4], [4, 4]], [[0, 3], [0, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'chase' && r.side === 'r';
+		});
+		t('长捉无根士判负（25.3 士象算子力）', function () {
+			var fen = '2a1k4/9/2R6/9/9/9/9/9/9/8K w - - 0 1';
+			var mv = [
+				[[2, 2], [1, 2]], [[0, 4], [0, 5]],
+				[[1, 2], [2, 2]], [[0, 5], [0, 4]],
+				[[2, 2], [1, 2]], [[0, 4], [0, 5]],
+				[[1, 2], [2, 2]], [[0, 5], [0, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'chase' && r.side === 'r';
+		});
+		t('循环前闲着不计入循环（窗口修正）', function () {
+			var fen = '4k4/9/9/9/4r4/4R4/9/9/9/5K3 w - - 0 1';
+			var mv = [
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],   /* 循环前两闲 */
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]],
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]],
+				[[5, 4], [6, 4]], [[0, 4], [0, 3]],
+				[[6, 4], [5, 4]], [[0, 3], [0, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'chase' && r.side === 'r';
+		});
+		t('帅本身捉子按闲（26.1）', function () {
+			/* 红帅(9,4)->(9,3) 后直接相邻无根黑马(8,3)，但帅本身按闲 */
+			var fen = '8k/9/9/9/9/9/9/9/3n5/4K4 w - - 0 1';
+			var h = histFrom(fen, [[[9, 4], [9, 3]]]);
+			var idAt = new Int16Array(SIZE), i;
+			for (i = 0; i < SIZE; i++) if (h[0].board[i]) idAt[i] = i + 1;
+			return PERP.chaseTargetId(h[0].board, rc2idx(9, 4), rc2idx(9, 3), 'r', idAt) < 0;
+		});
+		t('一将一捉从重判禁止（24.4 / 24.13）', function () {
+			var fen = '4k4/4R4/9/9/3r5/9/9/9/9/8K b - - 0 1';
+			var mv = [
+				[[0, 4], [0, 5]], [[1, 4], [1, 3]],
+				[[0, 5], [0, 4]], [[1, 3], [1, 4]],
+				[[0, 4], [0, 5]], [[1, 4], [1, 3]],
+				[[0, 5], [0, 4]], [[1, 3], [1, 4]],
+				[[0, 4], [0, 5]], [[1, 4], [1, 3]],
+				[[0, 5], [0, 4]], [[1, 3], [1, 4]]
+			];
+			var r = PERP.detect(histFrom(fen, mv));
+			return !!r && r.type === 'mix' && r.side === 'r';
+		});
+		t('帅移开配合其他子产生新捉按捉（26.1.1）', function () {
+			var fen = '8k/9/9/9/3n5/9/9/3K5/9/3R5 w - - 0 1';
+			var h = histFrom(fen, [[[7, 3], [7, 4]]]);
+			var idAt = new Int16Array(SIZE), i;
+			for (i = 0; i < SIZE; i++) if (h[0].board[i]) idAt[i] = i + 1;
+			return !PERP.isCheckMove(h[0].board, 'r', rc2idx(7, 3), rc2idx(7, 4)) &&
+				PERP.chaseTargetId(h[0].board, rc2idx(7, 3), rc2idx(7, 4), 'r', idAt) >= 0;
+		});
 		t('悔棋落点回到我方未落子的局面', function () {
 			/* 红先：history[0].turn=r，引擎应手后 history[2].turn=r */
 			var h = [
@@ -3622,15 +3835,16 @@ var XQ = {};
 				CORE.validatePosition(b2).level === 'error' &&
 				CORE.validatePosition(S(INITIAL_FEN).board).level !== 'error';
 		});
-		t('五级难度配置完整且时限递增', function () {
+		t('四级难度配置完整、时限递增且默认高手', function () {
 			var i, prevMs = 0;
-			for (i = 1; i <= 5; i++) {
+			for (i = 1; i <= 4; i++) {
 				if (!LEVEL_CFG[i]) return false;
 				if (!LEVEL_CFG[i].depth || LEVEL_CFG[i].ms <= prevMs) return false;
 				prevMs = LEVEL_CFG[i].ms;
 			}
-			/* 高难度不随机取弱着 */
-			return LEVEL_CFG[4].rand === 0 && LEVEL_CFG[5].rand === 0;
+			/* 仅四级、默认高手，高难度不随机取弱着 */
+			return !LEVEL_CFG[5] && PLAY.level === 3 &&
+				LEVEL_CFG[3].rand === 0 && LEVEL_CFG[4].rand === 0;
 		});
 
 		return { total: total, pass: pass, results: results };
@@ -4841,7 +5055,7 @@ var XQ = {};
 			<h3 id="h-fav">6. 收藏 · 本地棋谱库</h3>
 			<ul>
 				<li>填写名称（必填）和备注（可选），点 <b>保存当前局面</b>，将当前 FEN 与标注存入浏览器本地。</li>
-				<li>收藏列表中可 <b>载入</b>（同时恢复标注）、<b>重命名</b>、<b>复制 FEN</b>、<b>删除</b>。</li>
+				<li>已保存的收藏以<b>下拉列表</b>呈现：选中某条后下方显示其名称、FEN、时间与备注，并可 <b>载入</b>（同时恢复标注）、<b>重命名</b>、<b>复制 FEN</b>、<b>删除</b>。</li>
 				<li><b>导出 JSON</b> 下载备份文件；<b>导入 JSON</b> 选择此前导出的文件，条目会<b>追加</b>到现有收藏，FEN 非法的条目会被跳过，不会覆盖已有数据。</li>
 				<li>隐私模式或浏览器禁用本地存储时，收藏仅在当前页面有效，提示条会建议导出 JSON 备份。</li>
 			</ul>
@@ -4851,7 +5065,7 @@ var XQ = {};
 				<tr><th>设置 / 按钮</th><th>作用</th></tr>
 				<tr><td>对局类型</td><td><b>残局对弈</b>以当前盘面开局（会先校验局面合法性）；<b>开局对弈</b>从标准初始局面开始。</td></tr>
 				<tr><td>我执子方</td><td>选择执红（先行）或执黑（后行）。执黑时引擎先走。</td></tr>
-				<tr><td>引擎难度</td><td>入门约 1 秒、进阶约 2.5 秒、高手约 5 秒、大师约 8 秒、宗师约 15 秒；等级越高思考越久。</td></tr>
+				<tr><td>引擎难度</td><td>入门约 1 秒、进阶约 2.5 秒、高手约 5 秒（默认）、大师约 8 秒；等级越高思考越久。</td></tr>
 				<tr><td>开始对局 / 重新开局</td><td>按当前设置开始新局，并记住本局起始局面。对局中按钮变为“重新开局”。</td></tr>
 				<tr><td>结束</td><td>立即结束对局、取消引擎在途计算，按钮恢复为“开始对局”。</td></tr>
 				<tr><td>求提示</td><td>用最高强度计算建议着法，以蓝色虚线箭头标出，不实际落子。</td></tr>
@@ -4865,7 +5079,7 @@ var XQ = {};
 			</div>
 			<h4>终局判定</h4>
 			<ul>
-				<li><b>判负</b>：将死、困毙（无子可动）、单方长将或长捉（连续将军/追捉构成三次循环）等禁止着法。</li>
+				<li><b>判负</b>：将死、困毙（无子可动）、单方长将、长捉（含追捉车、马、炮、士、象、过河兵卒等无根子）或一将一捉等循环三次的禁止着法；单方长将立即判负，一方禁止另一方允许由犯禁方变着，双方均禁止且非单方长将则判和。</li>
 				<li><b>判和</b>：双方均无取胜可能（仅剩将士象）、连续 60 回合（120 手）未吃子、双方均为禁止着法。</li>
 				<li>三次重复局面不自动判和，避免误判；摆谱产生的非法局面（缺将或照面）不据此判结果。</li>
 			</ul>
