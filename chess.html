@@ -24,10 +24,12 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 /* ===== 布局 ===== */
 .wrap { max-width: 1200px; margin: 0 auto; padding: 10px 12px 90px; }
 .topbar {
-	display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+	display: flex; flex-direction: column; gap: 10px;
 	padding: 9px 12px; margin-bottom: 10px;
 	background: rgba(0,0,0,.24); border: 1px solid rgba(255,255,255,.09); border-radius: 10px;
 }
+.toprow { display: flex; align-items: center; gap: 10px; }
+.ctrlrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .brand { font-size: 16px; font-weight: 700; letter-spacing: 2px; color: #e9c98d; margin-right: 4px; }
 .main { display: grid; grid-template-columns: minmax(0,1fr) 350px; gap: 14px; align-items: start; }
 .left { min-width: 0; }
@@ -375,17 +377,21 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 <div class="wrap">
 
 	<header class="topbar">
-		<div class="brand">中国象棋 · 摆谱器</div>
-		<div class="seg" id="segMode">
-			<button data-mode="setup" class="on" aria-pressed="true">摆谱</button>
-			<button data-mode="move" aria-pressed="false">走子</button>
-			<button data-mode="play" aria-pressed="false">对弈</button>
-			<button data-mode="mark" aria-pressed="false">标注</button>
+		<div class="toprow">
+			<div class="brand">中国象棋 · 摆谱器</div>
+			<div class="turn red" id="turnInd"><span class="dot r"></span>红方走棋</div>
 		</div>
-		<button class="btn" id="btnFlip" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
-		<button class="btn" id="btnSelftest" title="运行内置规则回归测试">规则自测</button>
-		<button class="btn" id="btnHelp" title="查看完整使用说明">帮助</button>
-		<div class="turn red" id="turnInd"><span class="dot r"></span>红方走棋</div>
+		<div class="ctrlrow">
+			<div class="seg" id="segMode">
+				<button data-mode="setup" class="on" aria-pressed="true">摆谱</button>
+				<button data-mode="move" aria-pressed="false">走子</button>
+				<button data-mode="play" aria-pressed="false">对弈</button>
+				<button data-mode="mark" aria-pressed="false">标注</button>
+			</div>
+			<button class="btn" id="btnFlip" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
+			<button class="btn" id="btnSelftest" title="运行内置规则回归测试">规则自测</button>
+			<button class="btn" id="btnHelp" title="查看完整使用说明">帮助</button>
+		</div>
 	</header>
 
 	<div class="main">
