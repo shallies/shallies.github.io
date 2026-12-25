@@ -197,6 +197,9 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 .movelist li .red { color: #f0907a; }
 .movelist li .blk { color: #cfcfcf; }
 .movelist li.cur { background: rgba(169,121,63,.45); }
+.movelist.readonly li { cursor: default; }
+.movelist.readonly li:hover { background: transparent; }
+.movelist.readonly li.cur:hover { background: rgba(169,121,63,.45); }
 
 /* ===== 收藏（下拉列表） ===== */
 .favlist { display: flex; flex-direction: column; gap: 6px; }
@@ -463,6 +466,10 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 					<label class="sw"><input type="checkbox" id="playSound" class="soundToggle" checked>落子提示音</label>
 				</div>
 				<div class="playinfo" id="playInfo">未开始对局</div>
+				<div class="lbl" style="margin-top:8px">本局着法</div>
+				<div class="movelist readonly" id="playMoveListWrap" style="margin-top:4px">
+					<ol id="playMoveList"></ol>
+				</div>
 				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师思考较久，请耐心等待。双方每次落子均播放提示音。</p>
 			</div>
 
@@ -3199,20 +3206,21 @@ var XQ = {};
 		/* FEN */
 		var fc = document.getElementById('fenCurrent');
 		if (fc) fc.value = currentFen();
-		/* 棋谱列表 */
-		var ml = document.getElementById('moveList');
-		if (ml) {
-			var html = '';
-			for (var i = 1; i < APP.history.length; i++) {
-				var h = APP.history[i];
-				if (!h.notation) continue;
-				var side = h.turn === 'b' ? 'r' : 'b';   /* 走这步的一方是上一步结束前的行棋方 */
-				var cls = side === 'r' ? 'red' : 'blk';
-				html += '<li data-pos="' + i + '"' + (i === APP.viewPos ? ' class="cur"' : '') + '>' +
-					'<span class="no">' + i + '</span><span class="' + cls + '">' + h.notation + '</span></li>';
-			}
-			ml.innerHTML = html || '<li style="color:#8a7a60;cursor:default">尚无走子记录</li>';
+		/* 棋谱列表：走子面板与对弈面板内嵌的「本局着法」共用同一份记录 */
+		var moveHtml = '';
+		for (var i = 1; i < APP.history.length; i++) {
+			var h = APP.history[i];
+			if (!h.notation) continue;
+			var side = h.turn === 'b' ? 'r' : 'b';   /* 走这步的一方是上一步结束前的行棋方 */
+			var cls = side === 'r' ? 'red' : 'blk';
+			moveHtml += '<li data-pos="' + i + '"' + (i === APP.viewPos ? ' class="cur"' : '') + '>' +
+				'<span class="no">' + i + '</span><span class="' + cls + '">' + h.notation + '</span></li>';
 		}
+		if (!moveHtml) moveHtml = '<li style="color:#8a7a60;cursor:default">尚无走子记录</li>';
+		var ml = document.getElementById('moveList');
+		if (ml) ml.innerHTML = moveHtml;
+		var pml = document.getElementById('playMoveList');
+		if (pml) pml.innerHTML = moveHtml;
 		/* 收藏列表 */
 		renderFavList();
 		/* 面板显隐：仅显示与当前模式相关的专属面板，其余隐藏；FEN、收藏为通用工具常驻 */
@@ -6219,6 +6227,7 @@ var XQ = {};
 				<tr><td>落子提示音</td><td>勾选后，双方每次落子都播放木质“嗒”声（走子、对弈模式均如此）；与走子面板的提示音开关共用同一设置，本地保存。</td></tr>
 			</table>
 			<div class="helpcard">
+				<b>本局着法</b>实时列出对弈双方的中文着法（只读），与走子面板的棋谱同源；对弈结束后可切到<b>走子</b>模式点击棋谱逐步复盘。
 				<b>对局信息</b>显示当前轮到谁、引擎是否思考中、评估分、已走手数、搜索深度和节点数。
 				评估分以<b>红方视角</b>显示：正数红方占优、负数黑方占优；将军、禁止着法、无子可动等由状态条和对局信息同步提示。
 				对弈中你只能在轮到自己且引擎未思考时落子；引擎思考时棋盘显示进度光标。
