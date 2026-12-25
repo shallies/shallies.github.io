@@ -57,14 +57,14 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .row.tight { gap: 4px; }
 /* 行棋方醒目提示徽章 */
 .turn {
-	display: inline-flex; align-items: center; gap: 8px;
-	margin-left: auto; padding: 6px 14px; border-radius: 999px;
-	font-size: 15px; font-weight: 700; letter-spacing: .5px;
+	display: inline-flex; align-items: center; gap: 6px; flex: none;
+	margin-left: auto; padding: 4px 10px; border-radius: 999px;
+	font-size: 13px; font-weight: 700; letter-spacing: .2px; line-height: 1.3;
 	border: 1px solid rgba(255,255,255,.22); white-space: nowrap; user-select: none;
 	transition: background .25s ease, box-shadow .25s ease, color .25s ease;
 }
 .dot {
-	width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex: none;
+	width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none;
 	border: 1px solid rgba(255,255,255,.65);
 	animation: turnPulse 1.7s ease-in-out infinite;
 }
@@ -97,7 +97,7 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 	border-color: rgba(215,220,230,.5);
 	box-shadow: 0 0 14px rgba(130,140,160,.28), inset 0 1px 0 rgba(255,255,255,.22);
 }
-.turn .turn-sub { font-size: 11px; font-weight: 500; opacity: .88; letter-spacing: 0; }
+.turn .turn-sub { font-size: 10px; font-weight: 500; opacity: .88; letter-spacing: 0; white-space: nowrap; }
 
 /* ===== 棋盘 ===== */
 .boardWrap {
