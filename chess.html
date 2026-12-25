@@ -30,6 +30,17 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 }
 .toprow { display: flex; align-items: center; gap: 10px; }
 .ctrlrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+/* 「更多」收纳菜单：翻转棋盘 / 规则自测 / 帮助 */
+.morewrap { position: relative; display: inline-flex; }
+.moremenu {
+	display: none; position: absolute; top: calc(100% + 6px); right: 0; z-index: 80;
+	min-width: 128px; padding: 6px; flex-direction: column; gap: 4px;
+	background: #32261b; border: 1px solid rgba(255,255,255,.16); border-radius: 10px;
+	box-shadow: 0 10px 24px rgba(0,0,0,.5);
+}
+.moremenu.open { display: flex; }
+.moremenu .btn { width: 100%; text-align: left; white-space: nowrap; }
+.morewrap.open #btnMore { filter: brightness(1.12); border-color: rgba(255,255,255,.3); }
 .brand { font-size: 16px; font-weight: 700; letter-spacing: 2px; color: #e9c98d; margin-right: 4px; }
 .main { display: grid; grid-template-columns: minmax(0,1fr) 350px; gap: 14px; align-items: start; }
 .left { min-width: 0; }
@@ -375,6 +386,16 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 	.seg button { padding: 11px 16px; }
 	.pal button { font-size: 22px; }
 }
+/* 小屏保证「更多」与四个模式按钮同行，不折到第二行 */
+@media (max-width: 900px) {
+	.ctrlrow { gap: 6px; }
+	.ctrlrow .seg button { padding: 9px 11px; }
+	.ctrlrow #btnMore { padding: 9px 10px; }
+}
+@media (max-width: 360px) {
+	.ctrlrow .seg button { padding: 9px 8px; }
+	.ctrlrow #btnMore { padding: 9px 8px; }
+}
 </style>
 </head>
 <body>
@@ -392,9 +413,14 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<button data-mode="play" aria-pressed="false">对弈</button>
 				<button data-mode="mark" aria-pressed="false">标注</button>
 			</div>
-			<button class="btn" id="btnFlip" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
-			<button class="btn" id="btnSelftest" title="运行内置规则回归测试">规则自测</button>
-			<button class="btn" id="btnHelp" title="查看完整使用说明">帮助</button>
+			<div class="morewrap" id="moreWrap">
+				<button class="btn" id="btnMore" aria-haspopup="true" aria-expanded="false" title="更多操作：翻转棋盘 / 规则自测 / 帮助">更多 ▾</button>
+				<div class="moremenu" id="moreMenu" role="menu">
+					<button class="btn" id="btnFlip" role="menuitem" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
+					<button class="btn" id="btnSelftest" role="menuitem" title="运行内置规则回归测试">规则自测</button>
+					<button class="btn" id="btnHelp" role="menuitem" title="查看完整使用说明">帮助</button>
+				</div>
+			</div>
 		</div>
 	</header>
 
@@ -434,10 +460,10 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<div class="row" style="margin-top:6px">
 					<button class="btn mini" id="btnPlayHint">求提示</button>
 					<button class="btn mini" id="btnPlayUndo">悔棋</button>
-					<label class="sw"><input type="checkbox" id="playSound" checked>落子提示音</label>
+					<label class="sw"><input type="checkbox" id="playSound" class="soundToggle" checked>落子提示音</label>
 				</div>
 				<div class="playinfo" id="playInfo">未开始对局</div>
-				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师思考较久，请耐心等待。提示音仅在对方着子后播放。</p>
+				<p class="hinttext">对弈中由你执子，引擎自动应对。评估分以红方视角显示（正数红方占优）；大师思考较久，请耐心等待。双方每次落子均播放提示音。</p>
 			</div>
 
 			<div class="panel" id="panelSetup">
@@ -473,6 +499,9 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 					<button class="btn mini" id="btnCopyGame">复制棋谱</button>
 					<button class="btn mini" id="btnCopyGameFen">复制棋谱+FEN</button>
 					<button class="btn mini" id="btnClearGame">清空棋谱</button>
+				</div>
+				<div class="row" style="margin-top:8px">
+					<label class="sw"><input type="checkbox" id="moveSound" class="soundToggle" checked>落子提示音</label>
 				</div>
 			</div>
 
@@ -2332,7 +2361,7 @@ var XQ = {};
 			return SOUND.ctx;
 		},
 		/* 短促木质“嗒”声：基音 + 轻微泛音，避免尖锐刺耳 */
-		playOpponentMove: function () {
+		play: function () {
 			if (!SOUND.enabled) return;
 			var ctx = SOUND.ensure();
 			if (!ctx) return;
@@ -2404,6 +2433,8 @@ var XQ = {};
 		APP.targets = [];
 		APP.dirty = true;
 		renderAll();
+		/* 所有落子统一在此播放提示音：走子模式、对弈模式我方与对方（引擎）落子均有声 */
+		SOUND.play();
 		/*
 		 * 对弈中：走子后判定终局。
 		 * checkGameOver 内部会依次检查长将/长捉与"无子可走"，
@@ -2802,6 +2833,7 @@ var XQ = {};
 		document.getElementById('btnPlayStart').textContent = '重新开局';
 		document.getElementById('btnPlayStop').disabled = false;
 		toast('对局开始，你执' + (PLAY.mySide === 'r' ? '红方' : '黑方'));
+		SOUND.ensure();   /* 在「开始对局」手势中解锁音频，确保引擎先手第一步也有提示音 */
 		playUpdateInfo();
 		renderAll();
 		/* 若轮到引擎走，由 setMode('play') 统一触发，避免重复启动 */
@@ -3010,7 +3042,7 @@ var XQ = {};
 				return;
 			}
 			PLAY.moveCount++;
-			SOUND.playOpponentMove();   /* 仅引擎（对方）着子后提示 */
+			/* 落子提示音已在 doMove 中统一播放，此处不再重复 */
 			checkGameOver();
 			renderAll();
 		});
@@ -3668,12 +3700,15 @@ var XQ = {};
 		}
 		document.addEventListener('pointerdown', unlockAudio, true);
 		document.addEventListener('keydown', unlockAudio, true);
-		var sndEl = document.getElementById('playSound');
-		if (sndEl) sndEl.onchange = function () {
-			SOUND.enabled = this.checked;
-			SOUND.save();
-			if (SOUND.enabled) SOUND.ensure();   /* 勾选本身也是一次用户交互 */
-		};
+		var sndEls = document.querySelectorAll('.soundToggle'), si;
+		for (si = 0; si < sndEls.length; si++) {
+			sndEls[si].onchange = function () {
+				SOUND.enabled = this.checked;
+				SOUND.save();
+				for (var sj = 0; sj < sndEls.length; sj++) sndEls[sj].checked = this.checked;
+				if (SOUND.enabled) SOUND.ensure();   /* 勾选本身也是一次用户交互 */
+			};
+		}
 
 		var svgEl = document.getElementById('board');
 		svgEl.addEventListener('pointerdown', onPointerDown, { passive: false });
@@ -3695,6 +3730,35 @@ var XQ = {};
 			var b = e.target.closest ? e.target.closest('button[data-mode]') : null;
 			if (!b) return;
 			setMode(b.getAttribute('data-mode'));
+		});
+
+		/* 「更多」收纳菜单：翻转棋盘 / 规则自测 / 帮助 */
+		var moreWrap = document.getElementById('moreWrap');
+		var btnMore = document.getElementById('btnMore');
+		var moreMenu = document.getElementById('moreMenu');
+		function closeMore() {
+			if (!moreWrap || !moreWrap.classList.contains('open')) return;
+			moreWrap.classList.remove('open');
+			moreMenu.classList.remove('open');
+			btnMore.setAttribute('aria-expanded', 'false');
+		}
+		function openMore() {
+			if (!moreWrap || moreWrap.classList.contains('open')) return;
+			moreWrap.classList.add('open');
+			moreMenu.classList.add('open');
+			btnMore.setAttribute('aria-expanded', 'true');
+		}
+		btnMore.onclick = function (e) {
+			e.stopPropagation();
+			if (moreWrap.classList.contains('open')) closeMore(); else openMore();
+		};
+		moreMenu.addEventListener('click', function (e) {
+			var b = e.target.closest ? e.target.closest('button') : null;
+			if (b) closeMore();
+		});
+		document.addEventListener('click', function (e) {
+			if (moreWrap && moreWrap.classList.contains('open') &&
+				!(e.target.closest && e.target.closest('#moreWrap'))) closeMore();
 		});
 
 		/* 标注工具 */
@@ -3976,10 +4040,11 @@ var XQ = {};
 		document.getElementById('endMask').addEventListener('click', function (e) {
 			if (e.target === this) hideEndOverlay();
 		});
-		/* ESC 优先关闭帮助，其次关闭终局覆盖层 */
+		/* ESC 优先关闭帮助，其次关闭终局覆盖层，最后收起「更多」菜单 */
 		document.addEventListener('keydown', function (e) {
 			if (e.key !== 'Escape') return;
 			if (helpIsOpen()) closeHelp();
+			else if (moreWrap && moreWrap.classList.contains('open')) closeMore();
 			else hideEndOverlay();
 		});
 		document.getElementById('btnPlayHint').onclick = playHint;
@@ -4932,8 +4997,8 @@ var XQ = {};
 	/* ===== 模块 11：启动 ===== */
 	function init() {
 		SOUND.load();
-		var sndEl = document.getElementById('playSound');
-		if (sndEl) sndEl.checked = SOUND.enabled;
+		var sndEls = document.querySelectorAll('.soundToggle'), si;
+		for (si = 0; si < sndEls.length; si++) sndEls[si].checked = SOUND.enabled;
 		VIEW.init(document.getElementById('board'));
 		VIEW.setFlipped(false);
 		buildPalette();
@@ -6085,6 +6150,7 @@ var XQ = {};
 			<h4>顶栏</h4>
 			<ul>
 				<li><b>模式切换</b>：<code>摆谱</code> / <code>走子</code> / <code>对弈</code> / <code>标注</code>。切换模式会清除选中态；离开对弈模式会结束当前对局。</li>
+				<li><b>更多</b>：与模式切换同处一行，点击展开 <code>翻转棋盘</code> / <code>规则自测</code> / <code>帮助</code> 三项，选择后自动收起；点击空白处或按 <code>Esc</code> 也可收起。</li>
 				<li><b>翻转棋盘</b>：旋转 180°，棋子文字仍保持正立，便于从对方视角看盘。</li>
 				<li><b>规则自测</b>：运行内置规则回归测试，结果显示在提示条、FEN 面板下方和浏览器控制台。</li>
 				<li><b>帮助</b>：打开本说明；再次点击或按 <code>Esc</code> 可关闭。</li>
@@ -6112,6 +6178,7 @@ var XQ = {};
 				<li>点击棋谱列表中的任一步，可直接跳转到该局面；当前步高亮显示。</li>
 				<li><b>复制棋谱</b>：复制中文着法文本。<b>复制棋谱+FEN</b>：导出含起始 FEN 的完整文本，便于分享。<b>清空棋谱</b>：保留当前盘面，清空走子历史。</li>
 				<li>走子遵循完整中国象棋规则（含蹩马腿、塞象眼、九宫、过河、将帅照面、送将检测等）；非法着法会在屏幕下方说明原因。</li>
+				<li><b>落子提示音</b>：勾选后每次落子播放木质“嗒”声；与对弈面板的提示音开关共用同一设置并本地保存。</li>
 				<li>对弈进行中，撤销、重做、跳转、换边、清空/复制棋谱、应用 FEN 等按钮，以及相应的键盘快捷键、移动端快捷导航、棋谱列表跳转和收藏载入都会被禁用，防止破坏对局状态；调整棋局请用对弈面板的“悔棋”。终局后这些操作会重新开放，便于研究棋谱。</li>
 			</ul>
 
@@ -6149,7 +6216,7 @@ var XQ = {};
 				<tr><td>结束</td><td>立即结束对局、取消引擎在途计算，按钮恢复为“开始对局”。</td></tr>
 				<tr><td>求提示</td><td>用最高强度计算建议着法，以蓝色虚线箭头标出，不实际落子。</td></tr>
 				<tr><td>悔棋</td><td>回退到最近一个“轮到你走”的节点，撤掉相应着法；引擎先行且你未落子时退回起点由引擎重走。终局后悔棋会自动收起覆盖层。</td></tr>
-				<tr><td>落子提示音</td><td>勾选后，仅在引擎（对方）落子后播放木质“嗒”声；开关状态本地保存。</td></tr>
+				<tr><td>落子提示音</td><td>勾选后，双方每次落子都播放木质“嗒”声（走子、对弈模式均如此）；与走子面板的提示音开关共用同一设置，本地保存。</td></tr>
 			</table>
 			<div class="helpcard">
 				<b>对局信息</b>显示当前轮到谁、引擎是否思考中、评估分、已走手数、搜索深度和节点数。
