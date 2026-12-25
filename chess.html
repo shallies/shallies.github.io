@@ -55,10 +55,49 @@ button, input, textarea, select { font-family: inherit; font-size: inherit; colo
 .seg button.on { background: linear-gradient(180deg,#a9793f,#8a5a2b); color: #fff; font-weight: 600; }
 .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .row.tight { gap: 4px; }
-.turn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #e0cdae; margin-left: auto; }
-.dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; border: 1px solid rgba(0,0,0,.4); }
+/* 行棋方醒目提示徽章 */
+.turn {
+	display: inline-flex; align-items: center; gap: 8px;
+	margin-left: auto; padding: 6px 14px; border-radius: 999px;
+	font-size: 15px; font-weight: 700; letter-spacing: .5px;
+	border: 1px solid rgba(255,255,255,.22); white-space: nowrap; user-select: none;
+	transition: background .25s ease, box-shadow .25s ease, color .25s ease;
+}
+.dot {
+	width: 11px; height: 11px; border-radius: 50%; display: inline-block; flex: none;
+	border: 1px solid rgba(255,255,255,.65);
+	animation: turnPulse 1.7s ease-in-out infinite;
+}
+@keyframes turnPulse {
+	0%, 100% { box-shadow: 0 0 0 2px rgba(255,255,255,.14), 0 0 6px currentColor; }
+	50%      { box-shadow: 0 0 0 5px rgba(255,255,255,.06), 0 0 13px currentColor; }
+}
 .dot.r { background: radial-gradient(circle at 35% 30%, #f0907a, #b32b1c); }
-.dot.b { background: radial-gradient(circle at 35% 30%, #8d8d8d, #2c2c2c); }
+.dot.b { background: radial-gradient(circle at 35% 30%, #9a9a9a, #303030); }
+/* 我方走棋（轮到玩家）：醒目绿，提示可以落子 */
+.turn.mine {
+	color: #eaffd8; background: linear-gradient(180deg, #4e9d43, #31702c);
+	border-color: rgba(190,255,150,.6);
+	box-shadow: 0 0 18px rgba(105,215,85,.42), inset 0 1px 0 rgba(255,255,255,.28);
+}
+/* 对方走棋（引擎）：醒目蓝，提示等待 */
+.turn.theirs {
+	color: #e4f2ff; background: linear-gradient(180deg, #3c76bd, #27508d);
+	border-color: rgba(160,210,255,.6);
+	box-shadow: 0 0 16px rgba(95,165,255,.35), inset 0 1px 0 rgba(255,255,255,.25);
+}
+/* 非对弈模式：红方 / 黑方 */
+.turn.red {
+	color: #fff0ea; background: linear-gradient(180deg, #b93e2c, #8e2b1d);
+	border-color: rgba(255,175,155,.55);
+	box-shadow: 0 0 14px rgba(215,85,55,.3), inset 0 1px 0 rgba(255,255,255,.22);
+}
+.turn.black {
+	color: #f0f2f6; background: linear-gradient(180deg, #5a606c, #363b45);
+	border-color: rgba(215,220,230,.5);
+	box-shadow: 0 0 14px rgba(130,140,160,.28), inset 0 1px 0 rgba(255,255,255,.22);
+}
+.turn .turn-sub { font-size: 11px; font-weight: 500; opacity: .88; letter-spacing: 0; }
 
 /* ===== 棋盘 ===== */
 .boardWrap {
@@ -177,6 +216,8 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 	font-size: 12.5px; line-height: 1.7; color: #d8c8a8;
 }
 .playinfo .pk { color: #e9c98d; font-weight: 600; }
+.playinfo .pk.mine { color: #a7e6a0; font-weight: 700; }
+.playinfo .pk.theirs { color: #a4ceff; font-weight: 700; }
 .playinfo .pe { float: right; font-family: Consolas, Menlo, monospace; }
 .playinfo .thinking { color: #7fc4ff; }
 .playinfo .win { color: #9fd8a4; }
@@ -344,7 +385,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 		<button class="btn" id="btnFlip" title="旋转棋盘 180°，便于从对方视角看盘">翻转棋盘</button>
 		<button class="btn" id="btnSelftest" title="运行内置规则回归测试">规则自测</button>
 		<button class="btn" id="btnHelp" title="查看完整使用说明">帮助</button>
-		<div class="turn" id="turnInd"><span class="dot r"></span>红方走棋</div>
+		<div class="turn red" id="turnInd"><span class="dot r"></span>红方走棋</div>
 	</header>
 
 	<div class="main">
@@ -885,6 +926,42 @@ var XQ = {};
 		return PERP.rootCount(board, targetSq, defSide, attackerSq) > 0;
 	};
 
+	/*
+	 * 统计 defSide 方对 targetSq 的"根"数（不依赖具体攻方攻击子）：
+	 * 将 targetSq 临时替换为攻方占位子，统计 defSide 有多少子能合法反吃。
+	 * 供 26.3 离线断根责任判定比较走子前后的根数变化。
+	 */
+	PERP.rootCountSimple = function (board, targetSq, defSide) {
+		var p = board[targetSq];
+		if (!p || colorOf(p) !== defSide) return 0;
+		var b = board.slice();
+		b[targetSq] = otherSide(defSide) === 'r' ? 'R' : 'r';   /* 占位敌子（非将帅） */
+		var cnt = 0, i;
+		for (i = 0; i < SIZE; i++) {
+			if (!b[i] || colorOf(b[i]) !== defSide || i === targetSq) continue;
+			if (CORE.pseudoTargets(b, i).indexOf(targetSq) < 0) continue;
+			if (CORE.isLegalMove(b, i, targetSq)) cnt++;
+		}
+		return cnt;
+	};
+
+	/*
+	 * 规则 26.3（后半）：作为"根"的子自己离线断根"将军"（或应将），
+	 * 造成被保护子失根被捉，责任自负，不算对方造成的"捉"。
+	 * 判定上一手（prevSide 走 fromPrev→toPrev）是否为离线断根将军/应将，
+	 * 并使 targetSq 这枚 prevSide 的子从有根变为无根。
+	 */
+	PERP.offlineUnroot = function (boardBeforePrev, fromPrev, toPrev, prevSide, targetSq) {
+		if (!PERP.isCheckMove(boardBeforePrev, prevSide, fromPrev, toPrev) &&
+			!CORE.isInCheck(boardBeforePrev, prevSide)) return false;
+		var bAfter = boardBeforePrev.slice();
+		CORE.makeMove(bAfter, fromPrev, toPrev);
+		var victim = bAfter[targetSq];
+		if (!victim || colorOf(victim) !== prevSide) return false;
+		return PERP.rootCountSimple(boardBeforePrev, targetSq, prevSide) > 0 &&
+			PERP.rootCountSimple(bAfter, targetSq, prevSide) === 0;
+	};
+
 	/* 能合法吃到 sq 的 side 方所有棋子索引（用于少根子、联合捉子计数） */
 	PERP.attackersTo = function (board, sq, side) {
 		var out = [], i;
@@ -897,12 +974,14 @@ var XQ = {};
 	};
 
 	/*
-	 * 静态交换评估（规则 26.5 / 26.6）：
+	 * 静态交换评估（规则 26.5 / 26.6 / 26.7）：
 	 * 模拟攻方 from 吃 to 后，双方依次用价值最小的子反吃，
 	 * 返回攻方完整互吃后的净子力收益（>0 得子，<=0 不得子）。
 	 * 用于判断"少根子 / 做根子 / 被牵子"交换是否真正得子。
+	 * 规则 26.7：兵（卒）与其他一子或数子（含士象）互换均不算得子；
+	 * 唯一例外是"主动送兵（卒）将军换车"按捉处理（pawnCheckForCar）。
 	 */
-	PERP.seeGain = function (board, from, to) {
+	PERP.seeGain = function (board, from, to, pawnCheckForCar) {
 		if (!board[from] || !board[to] || colorOf(board[to]) === colorOf(board[from])) return 0;
 		if (CORE.pseudoTargets(board, from).indexOf(to) < 0) return 0;
 		var b = board.slice();
@@ -911,6 +990,8 @@ var XQ = {};
 		var tgt = to, depth = 0;
 		var first = CORE.makeMove(b, from, tgt);
 		var gain = (PIECE_VAL[typeOf(first)] || 0);
+		var atkPawnLost = false, atkGotCar = false;
+		if (typeOf(first) === 'R') atkGotCar = true;
 		turn = otherSide(turn);
 		while (depth++ < 16) {
 			var bestSq = -1, bestVal = 1e9, i, v;
@@ -924,8 +1005,15 @@ var XQ = {};
 			if (bestSq < 0) break;
 			var cap = CORE.makeMove(b, bestSq, tgt);
 			gain += (turn === atkSide ? 1 : -1) * (PIECE_VAL[typeOf(cap)] || 0);
+			if (turn === atkSide) {
+				if (typeOf(cap) === 'R') atkGotCar = true;
+			} else if (typeOf(cap) === 'P') {
+				atkPawnLost = true;   /* 攻方兵卒在互换中被反吃 */
+			}
 			turn = otherSide(turn);
 		}
+		/* 26.7：兵卒与其他子互换不算得子，送兵将军换车除外 */
+		if (gain > 0 && atkPawnLost && !(pawnCheckForCar && atkGotCar)) return 0;
 		return gain;
 	};
 
@@ -937,15 +1025,15 @@ var XQ = {};
 	 *   - 有真根但完整互吃交换后攻方净得子（少根子 / 做根子 / 被牵子，26.5）
 	 *     → 同样构成捉；有真根且交换不得子（有根子 / 兑）→ 不构成捉。
 	 */
-	PERP.isChaseVictim = function (board, sq, bySide, attackerSq) {
+	PERP.isChaseVictim = function (board, sq, bySide, attackerSq, pawnCheckForCar) {
 		var p = board[sq];
 		if (!p) return false;
 		var t = typeOf(p);
 		if (t === 'K') return false;
 		if (t === 'P' && !crossedRiver(p, Math.floor(sq / COLS))) return false;
 		if (!PERP.hasRealRoot(board, sq, colorOf(p), attackerSq)) return true;
-		/* 有真根：仅当完整互吃交换后净得子（26.5）才算捉 */
-		return PERP.seeGain(board, attackerSq, sq) > 0;
+		/* 有真根：仅当完整互吃交换后净得子（26.5 / 26.7）才算捉 */
+		return PERP.seeGain(board, attackerSq, sq, pawnCheckForCar) > 0;
 	};
 
 	/*
@@ -1006,18 +1094,47 @@ var XQ = {};
 		var b = boardBefore.slice();
 		CORE.makeMove(b, from, to);
 		var def = otherSide(turn), i, k, ch, id, tgts, sq;
+		/* 26.7：主动送兵(卒)将军换车按捉处理 */
+		var pawnCheckForCar = (mt === 'P' && PERP.isCheckMove(boardBefore, turn, from, to));
 
-		function pack(targetSq, isJoint) {
+		/*
+		 * 规则 24.3：得子后不致立即（下一着不予考虑）被对方将死，才成立"捉"。
+		 * 模拟捉方执行吃子，若防守方随即存在一步将死，则此捉为自杀式，不计。
+		 * attackerSq 为执行吃子的己方子所在格；未给出或不能合法吃子时，
+		 * 尝试寻找任一可合法吃子的己方子；联合擒捉无单子可合法吃子时跳过校验。
+		 */
+		function safeAfterCapture(targetSq, attackerSq) {
+			var fromSq = attackerSq, j;
+			if (fromSq === undefined || !CORE.isLegalMove(b, fromSq, targetSq)) {
+				fromSq = -1;
+				for (j = 0; j < SIZE; j++) {
+					if (!b[j] || colorOf(b[j]) !== turn) continue;
+					if (CORE.pseudoTargets(b, j).indexOf(targetSq) < 0) continue;
+					if (CORE.isLegalMove(b, j, targetSq)) { fromSq = j; break; }
+				}
+			}
+			if (fromSq < 0) return true;   /* 无单子可直接吃子（如联合擒捉），不否决 */
+			var cap = CORE.makeMove(b, fromSq, targetSq);
+			var mated = PERP.hasMateInOne(b, def);
+			CORE.undoMove(b, fromSq, targetSq, cap);
+			return !mated;
+		}
+
+		function pack(targetSq, isJoint, attackerSq) {
 			var victim = b[targetSq];
 			var vid = idAt[targetSq];
 			if (!victim || !vid || colorOf(victim) === turn) return null;
+			if (!safeAfterCapture(targetSq, attackerSq)) return null;
 			return {
 				id: vid,
+				sq: targetSq,
 				isCar: typeOf(victim) === 'R',
 				isRootless: PERP.rootCount(b, targetSq, def, to) === 0,
 				isJoint: !!isJoint
 			};
 		}
+
+		var ci;
 
 		/*
 		 * 1) 常规单子捉：走动子直接攻击到的"无根"有子力敌子。
@@ -1031,9 +1148,10 @@ var XQ = {};
 				ch = b[sq];
 				if (!ch || colorOf(ch) === turn) continue;
 				if (PERP.hasRealRoot(b, sq, colorOf(ch), to)) continue;
-				if (!PERP.isChaseVictim(b, sq, turn, to)) continue;
+				if (!PERP.isChaseVictim(b, sq, turn, to, pawnCheckForCar)) continue;
 				if (!idAt[sq]) continue;
-				return pack(sq, false);
+				ci = pack(sq, false, to);
+				if (ci) return ci;
 			}
 		}
 
@@ -1050,9 +1168,10 @@ var XQ = {};
 					sq = tgts[k];
 					if (!b[sq] || colorOf(b[sq]) === turn) continue;
 					if (before.indexOf(sq) >= 0) continue;   /* 走子前已能攻击，非新捉 */
-					if (!PERP.isChaseVictim(b, sq, turn, i)) continue;
+					if (!PERP.isChaseVictim(b, sq, turn, i, pawnCheckForCar)) continue;
 					if (!idAt[sq]) continue;
-					return pack(sq, false);
+					ci = pack(sq, false, i);
+					if (ci) return ci;
 				}
 			}
 		}
@@ -1060,7 +1179,10 @@ var XQ = {};
 		/* 3) 联合捉子（24.17）：两子以上合力擒捉有根/少根目标，缺一不可 */
 		if (mt !== 'K' && mt !== 'P') {
 			sq = PERP.jointChaseTarget(b, to, turn, idAt);
-			if (sq >= 0) return pack(sq, true);
+			if (sq >= 0) {
+				ci = pack(sq, true);
+				if (ci) return ci;
+			}
 		}
 
 		/* 3.5) 有真根但完整互吃交换后净得子（少根子 / 被牵子 / 做根子，26.5） */
@@ -1070,9 +1192,10 @@ var XQ = {};
 				sq = tgts[i];
 				ch = b[sq];
 				if (!ch || colorOf(ch) === turn) continue;
-				if (!PERP.isChaseVictim(b, sq, turn, to)) continue;
+				if (!PERP.isChaseVictim(b, sq, turn, to, pawnCheckForCar)) continue;
 				if (!idAt[sq]) continue;
-				return pack(sq, false);
+				ci = pack(sq, false, to);
+				if (ci) return ci;
 			}
 		}
 
@@ -1087,7 +1210,10 @@ var XQ = {};
 			PERP.checkWinTarget(boardBefore, turn, 3) < 0) {
 			/* 取走动子将军所能抽得的目标；无明确格位时按新捉计（非车、非联合） */
 			var winSq = PERP.checkWinTarget(b, turn, 3);
-			if (winSq >= 0 && idAt[winSq]) return pack(winSq, false);
+			if (winSq >= 0 && idAt[winSq]) {
+				ci = pack(winSq, false);
+				if (ci) return ci;
+			}
 		}
 		return null;
 	};
@@ -1274,6 +1400,89 @@ var XQ = {};
 	};
 
 	/*
+	 * 26.1.2：走动帅(将)应将而产生的"捉""杀"按"闲"处理。
+	 * 判定：走子前该方正被将军（即这着为应将），且所走动子为帅(将)。
+	 * 走动其他子应将后产生的新捉/杀，不属此例，仍按捉/杀处理（29.2）。
+	 */
+	PERP.isKingDefenseQuiet = function (boardBefore, turn, from) {
+		var p = boardBefore[from];
+		if (!p || typeOf(p) !== 'K') return false;
+		return CORE.isInCheck(boardBefore, turn);
+	};
+
+	/*
+	 * 单手性质标注（将 / 杀 / 捉 / 闲），供 23.4 九回合交替重复裁决用。
+	 * 与 analyzeCycle 逐手判定口径一致：从重（将 > 杀 > 捉），自毙与
+	 * 26.1.2 走动帅(将)应将按闲；吃子手返回 'capture'（打断重复）。
+	 */
+	PERP.moveKind = function (boardBefore, from, to, turn, captured) {
+		if (captured) return 'capture';
+		var idAt = new Int16Array(SIZE), i;
+		for (i = 0; i < SIZE; i++) if (boardBefore[i]) idAt[i] = i + 1;
+		if (PERP.isCheckMove(boardBefore, turn, from, to)) {
+			return PERP.isSelfKillCheck(boardBefore, from, to, turn) ? 'quiet' : 'check';
+		}
+		if (PERP.isKingDefenseQuiet(boardBefore, turn, from)) return 'quiet';
+		if (PERP.isKillMove(boardBefore, from, to, turn)) return 'kill';
+		if (PERP.chaseInfo(boardBefore, from, to, turn, idAt)) return 'chase';
+		return 'quiet';
+	};
+
+	/*
+	 * 规则 23.4：一方在三个或三个以上点，连续以将/杀/捉的交替重复着法
+	 * 达九个回合（18 手），即使未形成同一局面三次重复，也可按待判局面裁决；
+	 * 按 23.5.2.3，该变着方应在两个回合内变着且其中一着须为闲，不变作负。
+	 * 检测最近 9 个完整回合中，是否存在一方 9 手全为"打"（将/杀/捉）、
+	 * 期间未吃子、且落在 3 个或 3 个以上不同的点。
+	 */
+	PERP.detectNineRounds = function (hist) {
+		var n = hist.length;
+		if (n < 19) return null;   /* hist[0] + 至少 18 手 */
+		var end = n - 1, start = end - 17, k, turn, kind, mv, side;
+		/* 双方各自跟踪：一旦出现闲着或吃子即停止该方后续昂贵判定（早停） */
+		var alive = { r: true, b: true }, points = { r: {}, b: {} },
+			distinct = { r: 0, b: 0 }, sides = [hist[start - 1].turn, hist[start].turn];
+		for (k = 0; k < 18; k++) {
+			side = sides[k & 1];
+			if (!alive[side]) continue;
+			mv = hist[start + k];
+			turn = hist[start + k - 1].turn;
+			kind = PERP.moveKind(hist[start + k - 1].board, mv.from, mv.to, turn, mv.captured);
+			if (kind === 'quiet' || kind === 'capture' || mv.captured) {
+				alive[side] = false;
+			} else if (!points[side][mv.to]) {
+				points[side][mv.to] = true;
+				distinct[side]++;
+			}
+		}
+		for (k = 0; k < 2; k++) {
+			if (alive[sides[k]] && distinct[sides[k]] >= 3) {
+				return {
+					type: 'alternate',
+					side: sides[k],
+					distinct: distinct[sides[k]],
+					rounds: 9
+				};
+			}
+		}
+		return null;
+	};
+
+	/*
+	 * 规则 26.7：立即吃掉"刚过河"的兵（卒）不算得子。
+	 * 判定第 i 手的上一手（hist[i-1]）是否为兵卒首次过河，是则返回其落点。
+	 */
+	PERP.justCrossedPawnSq = function (hist, i) {
+		if (i < 2) return -1;
+		var prev = hist[i - 1], p = hist[i - 2].board[prev.from];
+		if (!p || typeOf(p) !== 'P') return -1;
+		var fromRow = Math.floor(prev.from / COLS), toRow = Math.floor(prev.to / COLS);
+		var crossed = colorOf(p) === 'r' ? (fromRow >= 5 && toRow <= 4) :
+			(fromRow <= 4 && toRow >= 5);
+		return crossed ? prev.to : -1;
+	};
+
+	/*
 	 * 分析对局历史，检测长将/长捉。
 	 * hist: [{board, turn, from, to}]，第 0 项为初始局面。
 	 * 返回 null（无违规）或 { type:'check'|'chase', side, detail }。
@@ -1310,7 +1519,8 @@ var XQ = {};
 				if (res) return res;
 			}
 		}
-		return null;
+		/* 规则 23.4：未形成三次重复，但单方九回合交替将/杀/捉达三个以上点 */
+		return PERP.detectNineRounds(hist);
 	};
 
 	/*
@@ -1330,7 +1540,8 @@ var XQ = {};
 		 */
 		function newStats() {
 			return { steps: 0, checks: 0, kills: 0, chases: 0,
-				soloCar: 0, soloRoot: 0, joint: 0 };
+				soloCar: 0, soloRoot: 0, joint: 0,
+				firstChase: 0, secondChase: 0 };
 		}
 		var stats = { r: newStats(), b: newStats() };
 		var i, turn, mv, id, isChk, cinfo;
@@ -1360,10 +1571,25 @@ var XQ = {};
 				 */
 				if (isChk) {
 					if (!PERP.isSelfKillCheck(hist[i - 1].board, mv.from, mv.to, turn)) st.checks++;
+				} else if (PERP.isKingDefenseQuiet(hist[i - 1].board, turn, mv.from)) {
+					/* 26.1.2：走动帅(将)应将而产生的捉/杀按"闲"处理 */
 				} else if (PERP.isKillMove(hist[i - 1].board, mv.from, mv.to, turn)) {
 					st.kills++;
 				} else {
 					cinfo = PERP.chaseInfo(hist[i - 1].board, mv.from, mv.to, turn, idAt);
+					/*
+					 * 规则 26.3：若被捉子失根是对方上一手"离线断根将军/应将"所致，
+					 * 责任在对方，不算本方造成的捉（按闲）。
+					 */
+					if (cinfo && i >= 2 && hist[i - 1].from !== undefined &&
+						PERP.offlineUnroot(hist[i - 2].board, hist[i - 1].from,
+							hist[i - 1].to, hist[i - 2].turn, cinfo.sq)) {
+						cinfo = null;
+					}
+					/* 规则 26.7：立即吃掉刚过河的兵（卒）不算得子，不构成捉 */
+					if (cinfo && cinfo.sq === PERP.justCrossedPawnSq(hist, i)) {
+						cinfo = null;
+					}
 					if (cinfo) {
 						st.chases++;
 						if (cinfo.isJoint) st.joint++;
@@ -1371,6 +1597,15 @@ var XQ = {};
 							if (cinfo.isCar) st.soloCar++;
 							if (cinfo.isRootless) st.soloRoot++;
 						}
+						/*
+						 * 26.9 禁止着法分类（棋例细则图25、参考图34~48 权威口径）：
+						 *   一类（重）：单方长捉车、长捉无根子（含杀/将的复合亦属一类）
+						 *   二类（轻）：联合捉子、捉少根子（需子力配合）
+						 * 特别：若某方循环中存在一着二类（联合捉/少根子），即使另一着为一类
+						 * （捉车），整方仍归二类。
+						 */
+						if (cinfo.isJoint || (!cinfo.isCar && !cinfo.isRootless)) st.secondChase++;
+						else st.firstChase++;
 					}
 				}
 			}
@@ -1410,16 +1645,19 @@ var XQ = {};
 			return parts.join('一');        /* 一将一杀 / 一将一捉车 / 一杀一捉无根子 … */
 		}
 		/*
-		 * 26.9 双方均为禁止着法时的严重度分级（决定谁"变着"）：
-		 *   3 —— 含杀（长杀、一将一杀、一杀一捉，26.9.1）
-		 *   2 —— 单方长捉车 / 长捉无根子（26.9.1~26.9.3）
-		 *   1 —— 联合捉子（24.17 / 26.9.2 / 26.9.3）及其他较轻禁止
-		 * 同级判和（26.9.4），不同级由较重方变着，不变作负。
+		 * 26.9 双方均为禁止着法时的裁决（依据棋例细则图25~28、参考图34~48）：
+		 * 禁止着法按性质分两类：
+		 *   一类（重）：单方长杀、一将一杀、长捉车、长捉无根子、
+		 *               一将(杀)一捉车(无根子)、一捉车一捉无根子（26.9.1）
+		 *   二类（轻）：联合捉子、捉少根子（含一着即整方归二类）
+		 * 裁决：
+		 *   - 一方一类、对方二类 → 一类方变着（26.9.1~26.9.3），不变作负；
+		 *   - 双方同为同类（均一类或均二类）→ 不变作和（26.9.4）。
+		 * 注意：含「杀」不再自动高于「长捉车」，长杀对长捉车同属一类判和。
 		 */
-		function severity(st) {
-			if (st.kills) return 3;
-			if (st.soloCar || st.soloRoot) return 2;
-			return 1;
+		function forbiddenClass(st) {
+			/* 存在任一着二类捉（联合捉/捉少根子）→ 整方归二类，否则一类 */
+			return st.secondChase > 0 ? 2 : 1;
 		}
 		var fr = forbiddenKind(stats.r), fb = forbiddenKind(stats.b);
 		if (!fr && !fb) return null;
@@ -1427,7 +1665,7 @@ var XQ = {};
 		/* 25.1：任何情况下均不允许单方面长将，长将方立即判负（优先于 26.9.4 判和） */
 		if (fr === 'check' && fb !== 'check') return { type: 'check', side: 'r', steps: stats.r.checks };
 		if (fb === 'check' && fr !== 'check') return { type: 'check', side: 'b', steps: stats.b.checks };
-		/* 双方均为长将：双方均犯例，按 25.4 判和 */
+		/* 双方均为长将：双方均犯例，按 25.4 / 26.9.4 判和 */
 		if (fr === 'check' && fb === 'check') {
 			return { type: 'draw', reason: '双方均为长将（禁止着法）' };
 		}
@@ -1438,18 +1676,19 @@ var XQ = {};
 		if (fb && !fr) {
 			return { type: fb, side: 'b', steps: stats.b.checks + stats.b.kills + stats.b.chases, label: killLabel(stats.b) };
 		}
-		/* 26.9：双方均为禁止着法，按严重度分级裁决 */
-		var sr = severity(stats.r), sb = severity(stats.b);
-		if (sr > sb) {
+		/* 26.9：双方均为禁止着法，按一类/二类分级裁决 */
+		var cr = forbiddenClass(stats.r), cb = forbiddenClass(stats.b);
+		if (cr < cb) {   /* 红为一类、黑为二类 → 红方变着 */
 			return { type: stats.r.kills ? 'kill' : 'chase', side: 'r',
 				steps: stats.r.kills || stats.r.chases, label: killLabel(stats.r) };
 		}
-		if (sb > sr) {
+		if (cb < cr) {   /* 黑为一类、红为二类 → 黑方变着 */
 			return { type: stats.b.kills ? 'kill' : 'chase', side: 'b',
 				steps: stats.b.kills || stats.b.chases, label: killLabel(stats.b) };
 		}
 		return { type: 'draw', reason: '双方均为禁止着法（' +
-			killLabel(stats.r) + '对' + killLabel(stats.b) + '）' };
+			killLabel(stats.r) + '对' + killLabel(stats.b) + '，同为' +
+			(cr === 1 ? '一类' : '二类') + '）' };
 	};
 
 	/* ===== 模块 2：FEN 读写 ===== */
@@ -2354,6 +2593,8 @@ var XQ = {};
 	}
 
 	function playUpdateInfo() {
+		/* 顶部行棋方徽章与对弈面板同步刷新 */
+		updateTurnInd();
 		var box = document.getElementById('playInfo');
 		if (!box) return;
 		/* 对弈开始/结束时同步收藏下拉中"载入"按钮的禁用状态 */
@@ -2375,10 +2616,12 @@ var XQ = {};
 		if (PLAY.over) {
 			html += '<span class="pk">对局结束</span><br>' + PLAY.result;
 		} else if (PLAY.thinking || waitingEngine) {
-			html += '<span class="thinking">● 引擎思考中…</span>';
+			html += '<span class="pk theirs">对方走棋</span>　<span class="thinking">● 引擎思考中…</span>';
 		} else {
-			html += '<span class="pk">' + (APP.turn === 'r' ? '红方' : '黑方') + '走棋</span>' +
-				(APP.turn === PLAY.mySide ? '（你走）' : '（引擎走）');
+			var mine = APP.turn === PLAY.mySide;
+			html += '<span class="pk ' + (mine ? 'mine' : 'theirs') + '">' +
+				(mine ? '我方走棋' : '对方走棋') + '</span>' +
+				(mine ? '（请落子）' : '（引擎走）');
 		}
 		/*
 		 * 评估分统一存"引擎视角"：正分表示引擎占优。
@@ -2437,6 +2680,17 @@ var XQ = {};
 			/* 双方均为禁止着法：规则 25.4 / 26.9.4 判和 */
 			if (perp.type === 'draw') {
 				return { kind: 'draw', title: '和棋', reason: (perp.reason || '双方均为禁止着法') + '，和棋。' };
+			}
+			/* 规则 23.4 / 23.5.2.3：九回合交替将/杀/捉，应变着方不变作负 */
+			if (perp.type === 'alternate') {
+				var won9 = perp.side !== mySide;
+				return {
+					kind: won9 ? 'win' : 'lose',
+					title: won9 ? '你赢了' : '你输了',
+					reason: (perp.side === 'r' ? '红方' : '黑方') +
+						'在三个以上点连续交替将/杀/捉达九个回合（规则 23.4），应变着而不变，' +
+						(won9 ? '你赢了！' : '你输了。')
+				};
 			}
 			var won = perp.side !== mySide;
 			var label = perp.label ?
@@ -2845,14 +3099,31 @@ var XQ = {};
 		updatePanels();
 	}
 
+	/* 顶部行棋方醒目徽章：对弈中以「我方/对方」呈现，其余模式用「红方/黑方」 */
+	function updateTurnInd() {
+		var ind = document.getElementById('turnInd');
+		if (!ind) return;
+		var inPlay = APP.mode === 'play' && PLAY.active;
+		var mine = inPlay ? (APP.turn === PLAY.mySide) : (APP.turn === 'r');
+		var cls, label, sub = '';
+		if (inPlay) {
+			cls = mine ? 'mine' : 'theirs';
+			label = mine ? '我方走棋' : '对方走棋';
+			var waitingEngine = !PLAY.over && APP.turn === PLAY.engineSide;
+			if (!mine && (PLAY.thinking || PLAY.pendingMove || waitingEngine)) sub = ' · 思考中';
+		} else {
+			cls = mine ? 'red' : 'black';
+			label = mine ? '红方走棋' : '黑方走棋';
+		}
+		if (APP.flipped) sub += ' · 已翻转';
+		ind.className = 'turn ' + cls;
+		ind.innerHTML = '<span class="dot ' + APP.turn + '"></span>' + label +
+			(sub ? '<span class="turn-sub">' + sub + '</span>' : '');
+	}
+
 	/* ---------- 面板刷新 ---------- */
 	function updatePanels() {
-		/* 行棋方指示 */
-		var ind = document.getElementById('turnInd');
-		if (ind) {
-			ind.innerHTML = '<span class="dot ' + APP.turn + '"></span>' +				(APP.turn === 'r' ? '红方走棋' : '黑方走棋') +
-				(APP.flipped ? ' · 已翻转' : '');
-		}
+		updateTurnInd();
 		/* 合法性提示 */
 		var v = CORE.validatePosition(APP.board);
 		var st = document.getElementById('statusbar');
@@ -3225,7 +3496,7 @@ var XQ = {};
 			if (!PLAY.active) { toast('请先点击「开始对局」', true); return; }
 			if (PLAY.over) { toast('对局已结束，请重新开局', true); return; }
 			if (PLAY.thinking) { toast('引擎正在思考，请稍候', true); return; }
-			if (APP.turn !== PLAY.mySide) { toast('现在是引擎走棋', true); return; }
+			if (APP.turn !== PLAY.mySide) { toast('现在轮到对方走棋', true); return; }
 		}
 		/* 走子模式：按下己方棋子准备拖拽，点按则选中 */
 		var ch = APP.board[idx];
@@ -4244,7 +4515,7 @@ var XQ = {};
 			finally { PERP.isSelfKillCheck = orig; }
 			return r === null;
 		});
-		t('双方均禁止且单方含杀时由含杀方变着（26.9.1）', function () {
+		t('26.9.1 长杀(一类)对联合捉子(二类)由长杀方变着', function () {
 			var fen = '4k4/4R4/9/9/9/9/9/9/9/5K3 b - - 0 1';
 			var mv = [
 				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
@@ -4253,8 +4524,32 @@ var XQ = {};
 				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
 			];
 			var h = histFrom(fen, mv);
-			var oChk = PERP.isCheckMove, oKill = PERP.isKillMove, oInfo = PERP.chaseInfo;
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oKill = PERP.isKillMove, oInfo = PERP.chaseInfo;
 			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
+			PERP.isKillMove = function (b, f, t, turn) { return turn === 'r'; };
+			PERP.chaseInfo = function (b, f, t, turn) {
+				return turn === 'b' ? { id: 1, isCar: false, isRootless: false, isJoint: true } : null;
+			};
+			var r;
+			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
+			finally {
+				PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.isKillMove = oKill; PERP.chaseInfo = oInfo;
+			}
+			return !!r && r.type === 'kill' && r.side === 'r';
+		});
+		t('26.9.4 长杀对长捉无根子同属一类判和', function () {
+			var fen = '4k4/4R4/9/9/9/9/9/9/9/5K3 b - - 0 1';
+			var mv = [
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]],
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
+			];
+			var h = histFrom(fen, mv);
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oKill = PERP.isKillMove, oInfo = PERP.chaseInfo;
+			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
 			PERP.isKillMove = function (b, f, t, turn) { return turn === 'r'; };
 			PERP.chaseInfo = function (b, f, t, turn) {
 				return turn === 'b' ? { id: 1, isCar: false, isRootless: true, isJoint: false } : null;
@@ -4262,9 +4557,36 @@ var XQ = {};
 			var r;
 			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
 			finally {
-				PERP.isCheckMove = oChk; PERP.isKillMove = oKill; PERP.chaseInfo = oInfo;
+				PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.isKillMove = oKill; PERP.chaseInfo = oInfo;
 			}
-			return !!r && r.type === 'kill' && r.side === 'r';
+			return !!r && r.type === 'draw';
+		});
+		t('26.9 一着联合捉子使整方归为二类（含一着二类即降类）', function () {
+			var fen = '4k4/4R4/9/9/9/9/9/9/9/5K3 b - - 0 1';
+			var mv = [
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]],
+				[[0, 4], [0, 3]], [[1, 4], [1, 3]],
+				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
+			];
+			var h = histFrom(fen, mv);
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oInfo = PERP.chaseInfo;
+			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
+			/* 红方一着捉车(一类)、一着联合捉子(二类)→整方归二类；黑方长捉车(一类)→黑方变着 */
+			var rc = 0;
+			PERP.chaseInfo = function (b, f, t, turn) {
+				if (turn === 'b') return { id: 1, isCar: true, isRootless: true, isJoint: false };
+				return (++rc % 2 === 1) ?
+					{ id: 2, isCar: true, isRootless: true, isJoint: false } :
+					{ id: 2, isCar: false, isRootless: false, isJoint: true };
+			};
+			var r;
+			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
+			finally {
+				PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.chaseInfo = oInfo;
+			}
+			return !!r && r.side === 'b';
 		});
 
 		/* ===== 联合捉子 / 少根假根 / 连续将军式 / 26.9 分级（24.3/24.15~24.17/26.5/26.9） ===== */
@@ -4316,8 +4638,9 @@ var XQ = {};
 				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
 			];
 			var h = histFrom(fen, mv);
-			var oChk = PERP.isCheckMove, oInfo = PERP.chaseInfo;
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oInfo = PERP.chaseInfo;
 			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
 			PERP.chaseInfo = function (b, f, t, turn) {
 				return turn === 'r' ?
 					{ id: 1, isCar: true, isRootless: true, isJoint: false } :
@@ -4325,7 +4648,7 @@ var XQ = {};
 			};
 			var r;
 			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
-			finally { PERP.isCheckMove = oChk; PERP.chaseInfo = oInfo; }
+			finally { PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.chaseInfo = oInfo; }
 			return !!r && r.side === 'r' && r.type === 'chase';
 		});
 		t('26.9.3 单方长捉无根子负于对方联合捉无根子', function () {
@@ -4337,8 +4660,9 @@ var XQ = {};
 				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
 			];
 			var h = histFrom(fen, mv);
-			var oChk = PERP.isCheckMove, oInfo = PERP.chaseInfo;
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oInfo = PERP.chaseInfo;
 			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
 			PERP.chaseInfo = function (b, f, t, turn) {
 				return turn === 'r' ?
 					{ id: 1, isCar: false, isRootless: true, isJoint: false } :
@@ -4346,7 +4670,7 @@ var XQ = {};
 			};
 			var r;
 			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
-			finally { PERP.isCheckMove = oChk; PERP.chaseInfo = oInfo; }
+			finally { PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.chaseInfo = oInfo; }
 			return !!r && r.side === 'r';
 		});
 		t('26.9.4 双方均为单方长捉（捉车对捉无根子）判和', function () {
@@ -4358,8 +4682,9 @@ var XQ = {};
 				[[0, 3], [0, 4]], [[1, 3], [1, 4]]
 			];
 			var h = histFrom(fen, mv);
-			var oChk = PERP.isCheckMove, oInfo = PERP.chaseInfo;
+			var oChk = PERP.isCheckMove, oQuiet = PERP.isKingDefenseQuiet, oInfo = PERP.chaseInfo;
 			PERP.isCheckMove = function () { return false; };
+			PERP.isKingDefenseQuiet = function () { return false; };
 			PERP.chaseInfo = function (b, f, t, turn) {
 				return turn === 'r' ?
 					{ id: 1, isCar: true, isRootless: true, isJoint: false } :
@@ -4367,8 +4692,162 @@ var XQ = {};
 			};
 			var r;
 			try { r = PERP.analyzeCycle(h, 0, h.length - 1); }
-			finally { PERP.isCheckMove = oChk; PERP.chaseInfo = oInfo; }
+			finally { PERP.isCheckMove = oChk; PERP.isKingDefenseQuiet = oQuiet; PERP.chaseInfo = oInfo; }
 			return !!r && r.type === 'draw';
+		});
+		t('24.3 得子后立即被将死不算捉', function () {
+			/*
+			 * 红车(3,5)→(5,5)捉黑炮(5,8)；若红真的吃掉(5,8)而离开第5列，
+			 * 黑车(0,5)即可走(9,5)配合黑车(8,3)、黑马(7,4)一步将死红帅。
+			 * 故这着"捉"属得子后立即被将死，按 24.3 不成立。
+			 */
+			var b = mk([[9, 4, 'K'], [0, 3, 'k'], [0, 5, 'r'], [2, 4, 'n'],
+				[8, 3, 'r'], [7, 4, 'n'], [5, 8, 'c'], [3, 5, 'R']]);
+			var from = rc2idx(3, 5), to = rc2idx(5, 5), x = rc2idx(5, 8);
+			var idAt = idAtBoard(b);
+			var real = PERP.chaseInfo(b, from, to, 'r', idAt);
+			var orig = PERP.hasMateInOne, naive;
+			PERP.hasMateInOne = function () { return false; };
+			try { naive = PERP.chaseInfo(b, from, to, 'r', idAt); }
+			finally { PERP.hasMateInOne = orig; }
+			var cap = CORE.makeMove(b, from, to), eat = CORE.makeMove(b, to, x);
+			var mated = PERP.hasMateInOne(b, 'b');
+			CORE.undoMove(b, to, x, eat);
+			CORE.undoMove(b, from, to, cap);
+			return !CORE.isInCheck(b, 'r') && real === null && !!naive && mated;
+		});
+		t('23.4 单方九回合三点交替捉按待判局面裁决', function () {
+			/*
+			 * 红车沿第 5 行在 (5,2)/(5,6)/(5,4) 三点交替捉黑车(5,1)、
+			 * 黑炮(5,7)、黑马(4,4)，黑士走闲；九回合内未形成同一局面三次重复，
+			 * 但红方连续九手均为"捉"且涉及三个以上点，按 23.4 由红方变着。
+			 */
+			var b = mk([[9, 4, 'K'], [0, 4, 'k'], [0, 3, 'a'],
+				[5, 1, 'r'], [5, 7, 'c'], [4, 4, 'n'], [5, 3, 'R']]);
+			var turn = 'r', hist = [{ board: b.slice(), turn: turn }];
+			var redTo = [[5, 2], [5, 6], [5, 4], [5, 2], [5, 6], [5, 4], [5, 2], [5, 6], [5, 4]];
+			var blackTo = [[1, 4], [0, 5], [1, 4], [0, 3], [1, 4], [0, 5], [1, 4], [0, 3], [1, 4]];
+			function findPiece(bd, ch) {
+				for (var q = 0; q < SIZE; q++) if (bd[q] === ch) return q;
+				return -1;
+			}
+			var rd, from, to, cap;
+			for (rd = 0; rd < 9; rd++) {
+				from = findPiece(b, 'R'); to = rc2idx(redTo[rd][0], redTo[rd][1]);
+				if (!CORE.isLegalMove(b, from, to)) return false;
+				cap = CORE.makeMove(b, from, to); turn = 'b';
+				hist.push({ board: b.slice(), turn: turn, from: from, to: to, captured: cap });
+				from = findPiece(b, 'a'); to = rc2idx(blackTo[rd][0], blackTo[rd][1]);
+				if (!CORE.isLegalMove(b, from, to)) return false;
+				cap = CORE.makeMove(b, from, to); turn = 'r';
+				hist.push({ board: b.slice(), turn: turn, from: from, to: to, captured: cap });
+			}
+			var r = PERP.detect(hist);
+			return !!r && r.type === 'alternate' && r.side === 'r' && r.distinct >= 3;
+		});
+		t('23.4 不足三点或含闲着/吃子不触发九回合裁决', function () {
+			function mkHist(redTos, redCap) {
+				var h = [{ board: new Array(SIZE).fill(null), turn: 'r' }], rd;
+				for (rd = 0; rd < 9; rd++) {
+					h.push({ board: [], turn: 'b', from: 0, to: redTos[rd], captured: !!(redCap && redCap[rd]) });
+					h.push({ board: [], turn: 'r', from: 0, to: 40 + rd, captured: false });
+				}
+				return h;
+			}
+			var o = PERP.moveKind, results = [], i, kinds;
+			/* 仅 2 个不同点 */
+			kinds = ['check', 'chase'];
+			PERP.moveKind = function (bd, f, t, turn, cap) {
+				return turn === 'r' ? kinds[(i++ + 9) % 2] : 'quiet';
+			};
+			i = 0;
+			results.push(PERP.detectNineRounds(mkHist([10, 20, 10, 20, 10, 20, 10, 20, 10])) === null);
+			/* 含一手闲 */
+			kinds = ['check', 'chase', 'kill'];
+			PERP.moveKind = function (bd, f, t, turn, cap) {
+				return turn === 'r' ? (t === 30 ? 'quiet' : kinds[(i++ + 9) % 3]) : 'quiet';
+			};
+			i = 0;
+			results.push(PERP.detectNineRounds(mkHist([10, 20, 30, 10, 20, 30, 10, 20, 10])) === null);
+			/* 含一手吃子 */
+			PERP.moveKind = function (bd, f, t, turn, cap) {
+				return turn === 'r' ? (cap ? 'capture' : 'check') : 'quiet';
+			};
+			results.push(PERP.detectNineRounds(mkHist([10, 20, 30, 10, 20, 30, 10, 20, 10], [0, 0, 0, 0, 1, 0, 0, 0, 0])) === null);
+			PERP.moveKind = o;
+			return results[0] && results[1] && results[2];
+		});
+		t('26.3 离线断根将军致被保护子失根被捉责任自负', function () {
+			/*
+			 * 红车(4,0)是红马(4,1)唯一的根。红车(4,0)→(0,0)离线断根将军黑将(0,3)，
+			 * 红马(4,1)随之失根；黑车(1,1)→(0,1)垫将并趁机捉这枚失根红马。
+			 * 按 26.3，失根系红方自己离线造成，责任自负，不算黑方造成的捉。
+			 */
+			var b0 = mk([[9, 4, 'K'], [0, 3, 'k'], [4, 0, 'R'], [4, 1, 'N'], [1, 1, 'r']]);
+			var rFrom = rc2idx(4, 0), rTo = rc2idx(0, 0), x = rc2idx(4, 1);
+			var before = PERP.rootCountSimple(b0, x, 'r');
+			var b1 = b0.slice(), cap = CORE.makeMove(b1, rFrom, rTo);
+			var after = PERP.rootCountSimple(b1, x, 'r');
+			var unroot = PERP.offlineUnroot(b0, rFrom, rTo, 'r', x);
+			var info = PERP.chaseInfo(b1, rc2idx(1, 1), rc2idx(0, 1), 'b', idAtBoard(b1));
+			return before === 1 && after === 0 && unroot &&
+				PERP.isCheckMove(b0, 'r', rFrom, rTo) && !!info && info.sq === x;
+		});
+		t('26.3 离线断根致失根的捉不计入循环禁止着法', function () {
+			var b0 = mk([[9, 4, 'K'], [0, 3, 'k'], [4, 0, 'R'], [4, 1, 'N'], [1, 1, 'r']]);
+			var b = b0.slice(), turn = 'r';
+			var hist = [{ board: b.slice(), turn: turn }];
+			var seq = [[[4, 0], [0, 0]], [[1, 1], [0, 1]], [[9, 4], [9, 5]], [[0, 1], [1, 1]]];
+			for (var q = 0; q < seq.length; q++) {
+				var from = rc2idx(seq[q][0][0], seq[q][0][1]);
+				var to = rc2idx(seq[q][1][0], seq[q][1][1]);
+				var cap = CORE.makeMove(b, from, to);
+				turn = turn === 'r' ? 'b' : 'r';   /* hist[k].turn 为该局面下轮到行棋的一方 */
+				hist.push({ board: b.slice(), turn: turn, from: from, to: to, captured: cap });
+			}
+			var x = rc2idx(4, 1);
+			var oInfo = PERP.chaseInfo, oOff = PERP.offlineUnroot;
+			/* 令黑方两手都被视作"捉 X"，仅凭 26.3 区分首手是否豁免 */
+			PERP.chaseInfo = function (bd, f, t, side) {
+				return side === 'b' ? { id: 38, sq: x, isCar: false, isRootless: true, isJoint: false } : null;
+			};
+			var withRule = PERP.analyzeCycle(hist, 0, hist.length - 1);
+			PERP.offlineUnroot = function () { return false; };
+			var withoutRule = PERP.analyzeCycle(hist, 0, hist.length - 1);
+			PERP.chaseInfo = oInfo; PERP.offlineUnroot = oOff;
+			return !withRule && !!withoutRule && withoutRule.side === 'b';
+		});
+		t('26.7 兵与士象互换不算得子，白吃无根士仍算捉', function () {
+			/* 黑士(1,4)由黑士(0,5)保护：兵吃士后士反吃兵，互换不算得子 */
+			var b = mk([[9, 4, 'K'], [0, 3, 'k'], [1, 4, 'a'], [0, 5, 'a'], [2, 4, 'P']]);
+			var swapped = PERP.seeGain(b, rc2idx(2, 4), rc2idx(1, 4)) === 0 &&
+				!PERP.isChaseVictim(b, rc2idx(1, 4), 'r', rc2idx(2, 4));
+			/* 黑士(1,4)无保护：兵白吃无根士，算得子 */
+			var b2 = mk([[9, 4, 'K'], [0, 3, 'k'], [1, 4, 'a'], [2, 4, 'P']]);
+			var free = PERP.seeGain(b2, rc2idx(2, 4), rc2idx(1, 4)) > 0 &&
+				PERP.isChaseVictim(b2, rc2idx(1, 4), 'r', rc2idx(2, 4));
+			return swapped && free;
+		});
+		t('26.7 未过河兵不算得子，刚过河兵落点可识别', function () {
+			/* 黑兵(3,4)未过河，不算被捉子 */
+			var b = mk([[9, 4, 'K'], [0, 3, 'k'], [3, 4, 'p'], [4, 4, 'R']]);
+			var notVictim = !PERP.isChaseVictim(b, rc2idx(3, 4), 'r', rc2idx(4, 4));
+			/* 红兵(5,4)→(4,4)首次过河，第 2 手可识别为刚过河兵 */
+			var b2 = mk([[9, 4, 'K'], [0, 3, 'k'], [5, 4, 'P'], [6, 4, 'R'], [0, 0, 'r']]);
+			var h = [{ board: b2.slice(), turn: 'r' }];
+			var cap = CORE.makeMove(b2, rc2idx(5, 4), rc2idx(4, 4));
+			h.push({ board: b2.slice(), turn: 'b', from: rc2idx(5, 4), to: rc2idx(4, 4), captured: cap });
+			cap = CORE.makeMove(b2, rc2idx(0, 0), rc2idx(0, 1));
+			h.push({ board: b2.slice(), turn: 'r', from: rc2idx(0, 0), to: rc2idx(0, 1), captured: cap });
+			return notVictim && PERP.justCrossedPawnSq(h, 2) === rc2idx(4, 4) &&
+				PERP.justCrossedPawnSq(h, 1) === -1;
+		});
+		t('26.7 主动送兵将军换车按捉处理', function () {
+			/* 红兵(1,4)吃黑车(0,4)，黑士(1,5)反吃兵：兵换车 */
+			var b = mk([[9, 4, 'K'], [0, 3, 'k'], [0, 4, 'r'], [1, 5, 'a'], [1, 4, 'P']]);
+			var normal = PERP.seeGain(b, rc2idx(1, 4), rc2idx(0, 4));
+			var pawnCar = PERP.seeGain(b, rc2idx(1, 4), rc2idx(0, 4), true);
+			return normal === 0 && pawnCar > 0;
 		});
 		t('悔棋落点回到我方未落子的局面', function () {
 			/* 红先：history[0].turn=r，引擎应手后 history[2].turn=r */
@@ -5659,9 +6138,11 @@ var XQ = {};
 			</div>
 			<h4>终局判定</h4>
 			<ul>
-				<li><b>判负</b>：将死、困毙（无子可动），以及长将、长杀（含连续将军连杀）、长捉、一将一杀、一将一捉、一杀一捉等循环三次的禁止着法。捉含直接吃无根子、假根子、少根子（完整互吃得子，26.5）、联合捉子（24.17，两子以上缺一不可）与连续将军得子（24.3）。</li>
-				<li><b>裁决</b>：单方长将立即判负；一方禁止另一方允许由禁止方变着；双方均禁止按 26.9 分级——含杀（长杀/一将一杀）重于单方长捉车/长捉无根子，单方长捉又重于联合捉子，较重方变着，同级判和。</li>
-				<li><b>自毙</b>（24.18 / 26.3）：一方将军反致己方陷入被杀，该将军按「闲」处理，责任自负；若对方应将产生新杀，则对方那着仍按「杀」计。</li>
+				<li><b>判负</b>：将死、困毙（无子可动），以及长将、长杀（含连续将军连杀）、长捉、一将一杀、一将一捉、一杀一捉等循环三次的禁止着法。捉含直接吃无根子、假根子、少根子（完整互吃得子，26.5）、联合捉子（24.17，两子以上缺一不可）与连续将军得子（24.3），且须得子后不致立即被将死（24.3）。</li>
+				<li><b>裁决</b>：单方长将立即判负；一方禁止另一方允许由禁止方变着；双方均禁止按 26.9 分类——一类（长杀、一将一杀、长捉车、长捉无根子及其复合，26.9.1）与二类（联合捉子、捉少根子，含一着即整方归二类，26.9.2~26.9.3），一类遇二类由一类方变着，同类不变作和（26.9.4）。</li>
+				<li><b>九回合交替</b>（23.4）：一方在三个或三个以上点连续以将/杀/捉交替重复达九个回合，即使未形成三次重复，也可按待判局面裁决，变着方应在两个回合内变着且其中一着须为闲（23.5.2.3）。</li>
+				<li><b>自毙与离线断根</b>（24.18 / 26.3）：一方将军反致己方陷入被杀，该将军按「闲」处理，责任自负；作为「根」的子自己离线断根将军（或应将）造成被保护子失根被捉，责任自负，不算对方造成；若对方应将产生新杀，则对方那着仍按「杀」计。</li>
+				<li><b>应将与兵卒</b>：走动帅（将）应将产生的捉/杀按「闲」（26.1.2）；兵（卒）与其他子（含士象）互换不算得子、主动送兵将军换车按捉、未过河及刚过河兵卒不算得子（26.7）。</li>
 				<li><b>判和</b>：双方均无取胜可能（仅剩将士象）、连续 60 回合（120 手）未吃子、双方均为禁止着法。</li>
 				<li>三次重复局面不自动判和，避免误判；摆谱产生的非法局面（缺将或照面）不据此判结果。</li>
 			</ul>
