@@ -456,7 +456,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<p class="hinttext" id="presetTip"></p>
 			</div>
 
-			<div class="panel">
+			<div class="panel" id="panelMove">
 				<h3>走子 · 棋谱</h3>
 				<div class="row">
 					<button class="btn mini" id="btnUndo">撤销</button>
@@ -476,7 +476,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				</div>
 			</div>
 
-			<div class="panel">
+			<div class="panel" id="panelFen">
 				<h3>FEN 局面</h3>
 				<input type="text" id="fenCurrent" readonly>
 				<div class="row" style="margin-top:6px">
@@ -491,7 +491,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<p class="hinttext" id="fenTip"></p>
 			</div>
 
-			<div class="panel">
+			<div class="panel" id="panelMark">
 				<h3>标注 · 箭头与标记</h3>
 				<div class="seg" id="segMark" style="width:100%">
 					<button data-tool="circle" class="on" aria-pressed="true" style="flex:1">圈</button>
@@ -507,7 +507,7 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 				<p class="hinttext">箭头：先点起点，再点终点；再次点击同一点可取消。标注会随收藏一同保存。</p>
 			</div>
 
-			<div class="panel">
+			<div class="panel" id="panelFav">
 				<h3>收藏 · 本地棋谱库</h3>
 				<input type="text" id="favName" placeholder="局面名称，如：车马残局 A">
 				<textarea id="favNotes" rows="2" placeholder="研究备注（可选）" style="margin-top:5px"></textarea>
@@ -3183,11 +3183,17 @@ var XQ = {};
 		}
 		/* 收藏列表 */
 		renderFavList();
-		/* 面板显隐：对弈模式只显示对弈面板，摆谱面板隐藏 */
-		var pp = document.getElementById('panelPlay');
-		if (pp) pp.style.display = (APP.mode === 'play') ? '' : 'none';
-		var sp = document.getElementById('panelSetup');
-		if (sp) sp.style.display = (APP.mode === 'play') ? 'none' : '';
+		/* 面板显隐：仅显示与当前模式相关的专属面板，其余隐藏；FEN、收藏为通用工具常驻 */
+		var modePanels = {
+			setup: 'panelSetup',
+			move:  'panelMove',
+			play:  'panelPlay',
+			mark:  'panelMark'
+		}, exclusive = ['panelPlay', 'panelSetup', 'panelMove', 'panelMark'], activeId = modePanels[APP.mode], j;
+		for (j = 0; j < exclusive.length; j++) {
+			var ep = document.getElementById(exclusive[j]);
+			if (ep) ep.style.display = (exclusive[j] === activeId) ? '' : 'none';
+		}
 		/* 对弈进行中禁用会破坏对局状态的控件；终局后放开，便于研究棋谱 */
 		var inPlay = playInProgress();
 		var ids = ['btnUndo', 'btnRedo', 'btnPrev', 'btnNext', 'btnRestart', 'btnSwapTurn',
