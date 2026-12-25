@@ -346,6 +346,10 @@ input[type=color] { width: 34px; height: 30px; padding: 0; border: 1px solid rgb
 	.main { grid-template-columns: 1fr; }
 	.brand { font-size: 15px; }
 	.topbar { gap: 8px; padding: 8px 10px; }
+	/* 移动端同样：徽章与标题同处顶行并贴右，控件另起一行，徽章不换行 */
+	.toprow { flex-wrap: nowrap; }
+	.ctrlrow { flex-wrap: wrap; }
+	.toprow .turn { margin-left: auto; flex: none; white-space: nowrap; }
 	.seg button { padding: 9px 14px; }
 	.btn { padding: 9px 12px; }
 	/* 移动端允许整块棋盘完整展示，不做限高 */
@@ -3105,10 +3109,14 @@ var XQ = {};
 		updatePanels();
 	}
 
-	/* 顶部行棋方醒目徽章：对弈中以「我方/对方」呈现，其余模式用「红方/黑方」 */
+	/* 顶部行棋方醒目徽章：仅走子、对弈模式显示；摆谱、标注模式隐藏
+	   对弈中以「我方/对方」呈现，走子模式用「红方/黑方」 */
 	function updateTurnInd() {
 		var ind = document.getElementById('turnInd');
 		if (!ind) return;
+		var show = APP.mode === 'move' || APP.mode === 'play';
+		ind.style.display = show ? '' : 'none';
+		if (!show) return;
 		var inPlay = APP.mode === 'play' && PLAY.active;
 		var mine = inPlay ? (APP.turn === PLAY.mySide) : (APP.turn === 'r');
 		var cls, label, sub = '';
